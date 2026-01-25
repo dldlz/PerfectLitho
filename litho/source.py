@@ -6,7 +6,7 @@ import math
 
 import numpy as np
 from scipy.special import erf
-
+import matplotlib.pyplot as plt
 
 def Edeta(deta, x):
     if deta != 0:
@@ -49,18 +49,17 @@ class Source:
         self.shiftAngle = shiftAngle
         self.openAngle = openAngle
         self.type = source_type
+        self.fnum = 128
+        self.gnum = 128
 
     def update(self):
-        self.detaf = self.wavelength / (self.maskxpitch * self.na)
-        self.detag = self.wavelength / (self.maskypitch * self.na)
-        self.fnum = int(np.ceil(2 / self.detaf))
-        self.gnum = int(np.ceil(2 / self.detag))
+
 
         fx = np.linspace(
-            -self.fnum * self.detaf, self.fnum * self.detaf, 2 * self.fnum + 1
+            -1, 1, self.fnum * 2 + 1
         )
         fy = np.linspace(
-            -self.gnum * self.detag, self.gnum * self.detag, 2 * self.gnum + 1
+            -1, 1, self.gnum * 2 + 1
         )
         FX, FY = np.meshgrid(fx, fy, indexing="xy")
 
@@ -145,10 +144,10 @@ class Source:
 
     def ifft(self):
         fx = np.linspace(
-            -self.fnum * self.detaf, self.fnum * self.detaf, 4 * self.fnum + 1
+            -1, 1, self.fnum * 2 + 1
         )
         fy = np.linspace(
-            -self.gnum * self.detag, self.gnum * self.detag, 4 * self.gnum + 1
+            -1, 1, self.gnum * 2 + 1
         )
         FX, FY = np.meshgrid(fx, fy, indexing="xy")
 
@@ -243,3 +242,7 @@ if __name__ == "__main__":
     s.smooth_deta = 0
     s.update()
     s.ifft()
+    fig, axes = plt.subplots(figsize=(12, 10))
+    plt.imshow(s.data, cmap="jet", extent=[-1, 1, -1, 1])
+    plt.colorbar()
+    plt.show()
