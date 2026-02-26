@@ -21,19 +21,19 @@ def get_install_requires():
 setup(
     name="litho",
     version="0.0.1",
-    url="https://github.com/vincentlv/DimmiLitho",
-    license="MIT",
-    author="vincent",
-    author_email="<wenlv@hust.edu.cn>",
+    url="https://github.com/dldlz/PerfectLitho",
+    license="MIT"
+    author="luz",
+    author_email="dldluzheng@gmail.com",
     description="include pixel-based mask synthesis, imaging model for optical lithography in Python",
     long_description=read("README.md"),
     packages=find_packages(exclude=("tests",)),
     install_requires=get_install_requires(),
-    python_requires=">=3.6",
+    python_requires=">=3.11",
     classifiers=[
         "Development Status :: 2 - Pre-Alpha",
         "License :: OSI Approved :: MIT License",
         "Programming Language :: Python",
-        "Programming Language :: Python :: 3.7",
+        "Programming Language :: Python :: 3.11",
     ],
 )
