@@ -1,4 +1,4 @@
-from litho import config, gdsii, ilt, image, lens, mask, samples, source, tcc
+from litho import config, ilt, image, lens, mask, samples, source, tcc
 from litho.config import PATH
 from litho.ilt import ILT, RobustILT
 from litho.image import ImageHopkins, ImageHopkinsList
@@ -24,7 +24,6 @@ __all__ = [
     "TCC",
     "TCCList",
     "config",
-    "gdsii",
     "i2nm",
     "ilt",
     "image",

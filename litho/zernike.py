@@ -29,8 +29,8 @@ def rnm(n, m, rho):
             * factorial(n - s)
             / (
                 factorial(s)
-                * factorial(-s + (n + abs(m)) / 2)
-                * factorial(-s + (n - abs(m)) / 2)
+                * factorial(-s + (n + abs(m)) // 2)
+                * factorial(-s + (n - abs(m)) // 2)
             )
         )
         p = CR * pow(rho, n - 2 * s)
@@ -74,7 +74,7 @@ def i2nm(i):
     """
     ia = array(i)
     n = (1 + (sqrt(8 * (ia) + 1) - 3) / 2).astype(int)
-    ni = n * (n + 1) / 2
+    ni = n * (n + 1) // 2
     m = -n + 2 * (i - ni)
     return n, m
 

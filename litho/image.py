@@ -2,6 +2,8 @@
 
 """
 
+import warnings
+
 import numpy as np
 import pyfftw
 import scipy.signal as sg
@@ -26,6 +28,34 @@ class ImageHopkins:
         self.x2 = int(np.floor(self.mask.x_gridnum / 2) + self.tcc.s.fnum + 1)
         self.y1 = int(np.floor(self.mask.y_gridnum / 2) - self.tcc.s.gnum)
         self.y2 = int(np.floor(self.mask.y_gridnum / 2) + self.tcc.s.gnum + 1)
+
+        self._check_sampling()
+
+    def _check_sampling(self):
+        """检查掩模频谱采样间隔与 TCC 核网格是否一致
+
+        calAI 将核与裁剪出的掩模频谱逐点相乘, 隐含假设两者频率网格相同:
+        掩模频谱间隔(归一化) = wavelength / (D * na), 核间隔 = detaf = 1/fnum,
+        即要求掩模窗口宽度 D = fnum * wavelength / na
+        """
+        s = self.tcc.s
+        for axis, num, size, gridsize in (
+            ("x", s.fnum, self.mask.x_range[1] - self.mask.x_range[0], self.mask.x_gridsize),
+            ("y", s.gnum, self.mask.y_range[1] - self.mask.y_range[0], self.mask.y_gridsize),
+        ):
+            mask_detaf = s.wavelength / (size * s.na)
+            kernel_detaf = 1.0 / num
+            mismatch = abs(mask_detaf - kernel_detaf) / kernel_detaf
+            if mismatch > 0.01:
+                matched = num * s.wavelength / s.na
+                warnings.warn(
+                    "%s 方向频率网格失配 %.0f%%: 掩模窗口 %.0f nm 的频谱间隔为 %.4f, "
+                    "TCC 核网格间隔为 %.4f (归一化频率). "
+                    "成像结果的空间尺度将不正确. 匹配方法: 掩模窗口宽度取 %.0f nm "
+                    "(= fnum * wavelength / na), 或按窗口调整 fnum."
+                    % (axis, mismatch * 100, size, mask_detaf, kernel_detaf, matched),
+                    stacklevel=3,
+                )
 
         self.spat_part = pyfftw.empty_aligned(
             (self.mask.y_gridnum, self.mask.x_gridnum), dtype="complex128"
@@ -104,6 +134,8 @@ class ImageHopkinsList(ImageHopkins):
         self.x2 = np.floor(self.mask.x_gridnum / 2) + self.tcc.s.fnum + 1
         self.y1 = np.floor(self.mask.y_gridnum / 2) - self.tcc.s.gnum
         self.y2 = np.floor(self.mask.y_gridnum / 2) + self.tcc.s.gnum + 1
+
+        self._check_sampling()
 
         self.spat_part = pyfftw.empty_aligned(
             (self.mask.y_gridnum, self.mask.x_gridnum), dtype="complex128"

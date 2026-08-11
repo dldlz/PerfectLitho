@@ -53,7 +53,8 @@ class Source:
         self.gnum = 128
 
     def update(self):
-
+        self.detaf = 1.0 / self.fnum
+        self.detag = 1.0 / self.gnum
 
         fx = np.linspace(
             -1, 1, self.fnum * 2 + 1
@@ -143,11 +144,13 @@ class Source:
             self.data = s
 
     def ifft(self):
+        # 互强度需覆盖差分坐标: 采样间隔与 update() 相同, 频率范围翻倍到 [-2, 2],
+        # 得到 (4*fnum+1) 网格, 满足 TCC calMutualIntensity 滑窗尺寸 2N-1 的要求
         fx = np.linspace(
-            -1, 1, self.fnum * 2 + 1
+            -2, 2, self.fnum * 4 + 1
         )
         fy = np.linspace(
-            -1, 1, self.gnum * 2 + 1
+            -2, 2, self.gnum * 4 + 1
         )
         FX, FY = np.meshgrid(fx, fy, indexing="xy")
 
@@ -245,4 +248,6 @@ if __name__ == "__main__":
     fig, axes = plt.subplots(figsize=(12, 10))
     plt.imshow(s.data, cmap="jet", extent=[-1, 1, -1, 1])
     plt.colorbar()
-    plt.show()
+
+    from litho.plot import show
+    show()

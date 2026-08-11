@@ -37,4 +37,6 @@ if __name__ == "__main__":
 
     plt.imshow(b.real)
     plt.colorbar()
-    plt.show()
+
+    from litho.plot import show
+    show()

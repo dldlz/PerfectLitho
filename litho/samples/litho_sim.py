@@ -44,4 +44,6 @@ if __name__ == "__main__":
         cmap="hot",
         interpolation="none",
     )
-    plt.show()
+
+    from litho.plot import show
+    show()

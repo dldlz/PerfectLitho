@@ -1,3 +1,4 @@
+import klayout.db as kdb
 import matplotlib.pyplot as plt
 import numpy as np
 import pyfftw
@@ -5,7 +6,6 @@ import scipy.signal as sg
 from PIL import Image, ImageDraw
 
 from litho.config import PATH
-from litho.gdsii.library import Library
 
 
 class Mask:
@@ -91,38 +91,62 @@ class Mask:
         self.fft_mask = pyfftw.FFTW(self.spat_part, self.freq_part, axes=(0, 1))
 
     def openGDS(
-        self, gdsdir, layername, boundary=0.16, pixels_per_um=10, with_fft=False
+        self, gdsdir, layername, boundary=0.16, pixels_per_um=10, with_fft=False,
+        window=None,
     ):
+        """用 KLayout API 读取 GDS 版图, 提取指定 layer 的多边形
 
-        with open(gdsdir, "rb") as stream:
-            lib = Library.load(stream)
+        坐标换算沿用原实现: 数据库单位整数坐标 / 1000 * pixels_per_um
 
-        a = lib.pop(0)
+        window: 可选 (Dx, Dy), 以版图外接框中心为中心按固定宽度取计算窗口
+                (用于与固定采样的 Source/Lens 网格匹配: D = fnum * wavelength / na);
+                不给时按 boundary 比例外扩
+        """
+        layout = kdb.Layout()
+        layout.read(str(gdsdir))
+        top = layout.top_cell()
+
         b = []
         xmin = []
         xmax = []
         ymin = []
         ymax = []
-        for ii in range(0, len(a)):
-            if a[ii].layer == layername:
-                # if hasattr(a[ii],'data_type'):
-                if len(a[ii].xy) > 1:
-                    aa = np.array(a[ii].xy) / 1000 * pixels_per_um
-                    b.append(aa)
-                    xmin.append(min([k for k, v in aa]))
-                    xmax.append(max([k for k, v in aa]))
-                    ymin.append(min([v for k, v in aa]))
-                    ymax.append(max([v for k, v in aa]))
+        for idx in layout.layer_indexes():
+            if layout.get_info(idx).layer != layername:
+                continue
+            it = top.begin_shapes_rec(idx)
+            while not it.at_end():
+                shape = it.shape()
+                if shape.is_polygon() or shape.is_box() or shape.is_path():
+                    poly = shape.polygon.transformed(it.trans())
+                    pts = np.array(
+                        [(p.x, p.y) for p in poly.each_point_hull()], dtype=float
+                    )
+                    if len(pts) > 1:
+                        # 首点复制到末尾闭合多边形, 与 GDSII BOUNDARY 记录一致
+                        pts = np.vstack([pts, pts[:1]])
+                        aa = pts / 1000 * pixels_per_um
+                        b.append(aa)
+                        xmin.append(aa[:, 0].min())
+                        xmax.append(aa[:, 0].max())
+                        ymin.append(aa[:, 1].min())
+                        ymax.append(aa[:, 1].max())
+                it.next()
         self.polylist = b
 
         xmin = min(xmin)
         xmax = max(xmax)
         ymin = min(ymin)
         ymax = max(ymax)
-        self.xmin = xmin - boundary * (xmax - xmin)
-        self.xmax = xmax + boundary * (xmax - xmin)
-        self.ymin = ymin - boundary * (ymax - ymin)
-        self.ymax = ymax + boundary * (ymax - ymin)
+        if window is None:
+            self.xmin = xmin - boundary * (xmax - xmin)
+            self.xmax = xmax + boundary * (xmax - xmin)
+            self.ymin = ymin - boundary * (ymax - ymin)
+            self.ymax = ymax + boundary * (ymax - ymin)
+        else:
+            cx, cy = 0.5 * (xmin + xmax), 0.5 * (ymin + ymax)
+            self.xmin, self.xmax = cx - window[0] / 2, cx + window[0] / 2
+            self.ymin, self.ymax = cy - window[1] / 2, cy + window[1] / 2
         self.x_range = [self.xmin, self.xmax]
         self.y_range = [self.ymin, self.ymax]
 
@@ -209,4 +233,6 @@ if __name__ == "__main__":
         cmap="hot",
         interpolation="none",
     )
-    plt.show()
+
+    from litho.plot import show
+    show()
