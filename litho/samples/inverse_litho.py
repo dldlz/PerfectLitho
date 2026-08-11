@@ -19,16 +19,23 @@ from litho.tcc import TCCList
 
 if __name__ == "__main__":
     FNUM = 32  # 频域采样点数, 默认 128 会使 TCC 四维矩阵内存溢出
+    NA = 1.35
+    WAVELENGTH = 193.0
+    # 网格匹配条件: 掩模窗口宽度 = fnum * wavelength / na
+    D = FNUM * WAVELENGTH / NA
 
     m = Mask()
     m.x_gridsize = 2.5
     m.y_gridsize = 2.5
-    # boundary 需足够大, 保证掩模网格不小于 TCC 核的 (2*FNUM+1) 尺寸
-    m.openGDS(PATH.gdsdir / "NOR2_X2.gds", layername=11, boundary=0.4)
+    # pixels_per_um=100 使坐标单位为真实 nm (NanGate dbu = 0.1nm)
+    m.openGDS(
+        PATH.gdsdir / "NOR2_X2.gds", layername=11, pixels_per_um=100,
+        window=(D, D),
+    )
     m.maskfft()
 
     s = Source()
-    s.na = 1.35
+    s.na = NA
     s.fnum = s.gnum = FNUM
     s.type = "annular"
     s.sigma_in = 0.7

@@ -242,7 +242,7 @@ if __name__ == "__main__":
     s.type = "annular"
     s.sigma_in = 0.6
     s.sigma_out = 0.8
-    s.smooth_deta = 0
+    s.smooth_deta = 0.03
     s.update()
     s.ifft()
     fig, axes = plt.subplots(figsize=(12, 10))
