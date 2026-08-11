@@ -5,7 +5,7 @@ import copy
 import math
 
 import numpy as np
-import pyfftw
+import scipy.fft as sfft
 import scipy.signal as sg
 
 from litho.image import ImageHopkins, ImageHopkinsList
@@ -93,24 +93,6 @@ class ILT:
         self.y1 = int(self.ysize / 2 - self.image.tcc.s.gnum)
         self.y2 = int(self.ysize / 2 + self.image.tcc.s.gnum + 1)
 
-        self.spat_part = pyfftw.empty_aligned(
-            (self.image.mask.y_gridnum, self.image.mask.x_gridnum), dtype="complex128"
-        )
-        self.freq_part = pyfftw.empty_aligned(
-            (self.image.mask.y_gridnum, self.image.mask.x_gridnum), dtype="complex128"
-        )
-        self.ifft_ilt = pyfftw.FFTW(
-            self.freq_part, self.spat_part, axes=(0, 1), direction="FFTW_BACKWARD"
-        )
-
-        self.spat_part2 = pyfftw.empty_aligned(
-            (self.image.mask.y_gridnum, self.image.mask.x_gridnum), dtype="complex128"
-        )
-        self.freq_part2 = pyfftw.empty_aligned(
-            (self.image.mask.y_gridnum, self.image.mask.x_gridnum), dtype="complex128"
-        )
-        self.fft_ilt = pyfftw.FFTW(self.spat_part2, self.freq_part2, axes=(0, 1))
-
     def mask_init(self):
         x = np.linspace(-10, 10, 21)
         X, Y = np.meshgrid(x, x)
@@ -140,16 +122,14 @@ class ILT:
                 * self.image.mask.fdata[self.y1 : self.y2, self.x1 : self.x2]
             )
 
-            self.freq_part[:] = np.fft.ifftshift(e_field)
-            self.ifft_ilt()
-            BB = np.fft.fftshift(self.spat_part)
-            # BB = np.fft.fftshift(np.fft.ifft2(np.fft.ifftshift(e_field)))
+            BB = np.fft.fftshift(
+                sfft.ifft2(np.fft.ifftshift(e_field), workers=-1)
+            )
             CC = AA * BB
 
-            self.spat_part2[:] = np.fft.ifftshift(CC)
-            self.fft_ilt()
-            CC_F = np.fft.fftshift(self.freq_part2)
-            # CC_F = np.fft.fftshift(np.fft.fft2(np.fft.ifftshift(CC)))
+            CC_F = np.fft.fftshift(
+                sfft.fft2(np.fft.ifftshift(CC), workers=-1)
+            )
 
             DD_F = np.conj(np.rot90(self.image.kernels[:, :, ii], 2))
             EE_F = np.zeros((self.ysize, self.xsize), dtype=complex)
@@ -157,10 +137,9 @@ class ILT:
                 DD_F * CC_F[self.y1 : self.y2, self.x1 : self.x2]
             )
 
-            self.freq_part[:] = np.fft.ifftshift(EE_F)
-            self.ifft_ilt()
-            EE = np.fft.fftshift(self.spat_part)
-            # EE = np.fft.fftshift(np.fft.ifft2(np.fft.ifftshift(EE_F)))
+            EE = np.fft.fftshift(
+                sfft.ifft2(np.fft.ifftshift(EE_F), workers=-1)
+            )
 
             FF = self.image.coefs[ii] * (EE.real)
             self.grad += np.real(FF)

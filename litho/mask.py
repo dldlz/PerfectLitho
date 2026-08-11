@@ -1,7 +1,7 @@
 import klayout.db as kdb
 import matplotlib.pyplot as plt
 import numpy as np
-import pyfftw
+import scipy.fft as sfft
 import scipy.signal as sg
 from PIL import Image, ImageDraw
 
@@ -81,14 +81,6 @@ class Mask:
 
         self.data = np.array(img)
         self.data = np.float64(self.data)
-
-        self.spat_part = pyfftw.empty_aligned(
-            (self.y_gridnum, self.x_gridnum), dtype="complex128"
-        )
-        self.freq_part = pyfftw.empty_aligned(
-            (self.y_gridnum, self.x_gridnum), dtype="complex128"
-        )
-        self.fft_mask = pyfftw.FFTW(self.spat_part, self.freq_part, axes=(0, 1))
 
     def openGDS(
         self, gdsdir, layername, boundary=0.16, pixels_per_um=10, with_fft=False,
@@ -170,20 +162,11 @@ class Mask:
 
         self.data = np.array(img)
 
-        # Fourier transform pair, pyfftw syntax
-        self.spat_part = pyfftw.empty_aligned(
-            (self.y_gridnum, self.x_gridnum), dtype="complex128"
-        )
-        self.freq_part = pyfftw.empty_aligned(
-            (self.y_gridnum, self.x_gridnum), dtype="complex128"
-        )
-        self.fft_mask = pyfftw.FFTW(self.spat_part, self.freq_part, axes=(0, 1))
-
-    # use the fftw packages
+    # 多线程 pocketfft (scipy.fft), 免去 pyfftw 的规划开销
     def maskfft(self):
-        self.spat_part[:] = np.fft.ifftshift(self.data)
-        self.fft_mask()
-        self.fdata = np.fft.fftshift(self.freq_part)
+        self.fdata = np.fft.fftshift(
+            sfft.fft2(np.fft.ifftshift(self.data), workers=-1)
+        )
 
     def maskfftold(self):
         self.fdata = np.fft.fftshift(np.fft.fft2(np.fft.ifftshift(self.data)))
@@ -193,7 +176,7 @@ class Mask:
         X, Y = np.meshgrid(xx, xx)
         R = X ** 2 + Y ** 2
         G = np.exp(-10 * R)
-        D = sg.convolve2d(0.9 * self.data + 0.05, G, "same") / np.sum(G)
+        D = sg.fftconvolve(0.9 * self.data + 0.05, G, "same") / np.sum(G)
         self.sdata = D
 
 

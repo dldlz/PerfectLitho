@@ -1,42 +1,43 @@
+"""FFT 后端速度对比: numpy.fft vs scipy.fft (多线程 pocketfft)
+
+项目已用 scipy.fft 取代 pyfftw: pyfftw 每次构建 FFTW 计划 (默认
+FFTW_MEASURE) 都要先做基准测试, 对本项目"每个网格只变换一两次"的
+用法反而是纯开销; scipy.fft 无规划开销, 且 workers=-1 时多线程.
+
+运行方式 (在项目根目录):
+
+    python -m litho.samples.testFFTW
+
+注意 fftshift 的用法: 变换前 ifftshift 把零频移到数组原点,
+变换后 fftshift 把零频移回中心, 避免频谱出现振荡.
 """
-Created on Fri Apr 29 2016
-@author: WenLv (wenlv@hust.edu.cn)
 
-We need PRE-PROCESS the matrix BEFORE and AFTER fftw, because unless
-1) The zero frequency is un-centered
-2) The frequency pattern is with oscillation
-
-Here are some tricks:
-1) One way is using fftshift both before and after. Adopted here!
-2) Maybe, put a(i,j) = a(i,j)*(-1)^(j+k) will center the zero freqency
-   without need of fftshift, faster but with sacrificing accuracy slightly.
-
-"""
+import time
 
 import matplotlib.pyplot as plt
 import numpy as np
-import pyfftw
+import scipy.fft as sfft
 
 if __name__ == "__main__":
-    # FFTW syntax
-    a = pyfftw.empty_aligned((101, 101), dtype="complex128")
-    b = pyfftw.empty_aligned((101, 101), dtype="complex128")
-    fft_o = pyfftw.FFTW(a, b, axes=(0, 1))
+    n = 2048
+    a = np.zeros((n, n))
+    a[n // 2 - 200 : n // 2 + 200, n // 2 - 200 : n // 2 + 200] = 1.0
 
-    a[:] = np.zeros((101, 101))
-    a[40:60, 40:60] = 1
+    t0 = time.perf_counter()
+    ref = np.fft.fftshift(np.fft.fft2(np.fft.ifftshift(a)))
+    t_np = time.perf_counter() - t0
 
-    # kk = np.ones((101,101))*(-1)
-    # kk[::2,::2] = 1
-    # kk[1::2,1::2] = 1
-    # a[:] = a*kk
+    t0 = time.perf_counter()
+    b = np.fft.fftshift(sfft.fft2(np.fft.ifftshift(a), workers=-1))
+    t_sp = time.perf_counter() - t0
 
-    a[:] = np.fft.ifftshift(a)
-    fft_o()
-    b[:] = np.fft.fftshift(b)
+    print("%dx%d fft2:  numpy %.1f ms,  scipy(workers=-1) %.1f ms,  加速 %.1fx"
+          % (n, n, t_np * 1e3, t_sp * 1e3, t_np / t_sp))
+    print("结果最大误差: %.2e" % np.abs(b - ref).max())
 
-    plt.imshow(b.real)
+    plt.imshow(np.log10(np.abs(b) + 1))
     plt.colorbar()
+    plt.title("log10 |FFT| (scipy.fft)")
 
     from litho.plot import show
     show()

@@ -5,7 +5,7 @@
 import warnings
 
 import numpy as np
-import pyfftw
+import scipy.fft as sfft
 import scipy.signal as sg
 
 
@@ -57,16 +57,6 @@ class ImageHopkins:
                     stacklevel=3,
                 )
 
-        self.spat_part = pyfftw.empty_aligned(
-            (self.mask.y_gridnum, self.mask.x_gridnum), dtype="complex128"
-        )
-        self.freq_part = pyfftw.empty_aligned(
-            (self.mask.y_gridnum, self.mask.x_gridnum), dtype="complex128"
-        )
-        self.ifft_image = pyfftw.FFTW(
-            self.freq_part, self.spat_part, axes=(0, 1), direction="FFTW_BACKWARD"
-        )
-
     def calAI(self):  # much faster than calAIold()
         AI_freq_dense = np.zeros(
             (self.mask.y_gridnum, self.mask.x_gridnum), dtype=np.complex128
@@ -91,9 +81,9 @@ class ImageHopkins:
             AI_freq_sparse += self.coefs[ii] * AA
         AI_freq_dense[self.y1 : self.y2, self.x1 : self.x2] = AI_freq_sparse
 
-        self.freq_part[:] = np.fft.ifftshift(AI_freq_dense)
-        self.ifft_image()
-        self.AI = np.real(np.fft.fftshift(self.spat_part)) / self.norm
+        # 多线程 pocketfft (scipy.fft), 免去 pyfftw 的规划开销
+        spat = sfft.ifft2(np.fft.ifftshift(AI_freq_dense), workers=-1)
+        self.AI = np.real(np.fft.fftshift(spat)) / self.norm
 
     def calAIold(self):
         AI = np.zeros((self.mask.y_gridnum, self.mask.x_gridnum))
@@ -136,16 +126,6 @@ class ImageHopkinsList(ImageHopkins):
         self.y2 = np.floor(self.mask.y_gridnum / 2) + self.tcc.s.gnum + 1
 
         self._check_sampling()
-
-        self.spat_part = pyfftw.empty_aligned(
-            (self.mask.y_gridnum, self.mask.x_gridnum), dtype="complex128"
-        )
-        self.freq_part = pyfftw.empty_aligned(
-            (self.mask.y_gridnum, self.mask.x_gridnum), dtype="complex128"
-        )
-        self.ifft_image = pyfftw.FFTW(
-            self.freq_part, self.spat_part, axes=(0, 1), direction="FFTW_BACKWARD"
-        )
 
     def calculate(self):
         length = len(self.focusList)

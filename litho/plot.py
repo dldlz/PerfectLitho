@@ -50,30 +50,75 @@ def _make_format_coord(ax):
 
 
 def _install_scroll_zoom(fig, base_scale=1.4):
-    """滚轮缩放: 向上滚放大, 向下滚缩小, 以光标为中心; 双击复位初始视野"""
-    home_limits = {ax: (ax.get_xlim(), ax.get_ylim()) for ax in fig.get_axes()}
+    """缩放/复位交互, 返回连接 id 列表 (便于重绘前断开旧回调)
+
+    - 滚轮: 以光标为中心放大/缩小
+    - 键盘 + / = 放大, - 缩小 (光标在图内以光标为中心, 否则以视野中心)
+    - 双击 或 键盘 0: 复位初始视野
+    - 工具栏 Home 按钮同样可复位 (安装时把初始视野压入导航栈)
+    """
+    home_limits = {
+        ax: (ax.get_xlim(), ax.get_ylim())
+        for ax in fig.get_axes()
+        # 排除 colorbar (matplotlib 内部给 colorbar 轴设置 '<colorbar>' 标签)
+        # 与其他非导航轴
+        if ax.get_navigate() and ax.get_label() != "<colorbar>"
+    }
+
+    def apply_zoom(ax, x, y, scale):
+        ax.set_xlim([x + (v - x) * scale for v in ax.get_xlim()])
+        ax.set_ylim([y + (v - y) * scale for v in ax.get_ylim()])
+
+    def reset(ax):
+        xlim, ylim = home_limits[ax]
+        ax.set_xlim(xlim)
+        ax.set_ylim(ylim)
 
     def on_scroll(event):
         ax = event.inaxes
-        if ax is None or event.xdata is None:
+        if ax is None or event.xdata is None or ax not in home_limits:
             return
         scale = 1.0 / base_scale if event.button == "up" else base_scale
-        x, y = event.xdata, event.ydata
-        ax.set_xlim([x + (v - x) * scale for v in ax.get_xlim()])
-        ax.set_ylim([y + (v - y) * scale for v in ax.get_ylim()])
+        apply_zoom(ax, event.xdata, event.ydata, scale)
         fig.canvas.draw_idle()
 
     def on_double_click(event):
         ax = event.inaxes
         if ax is None or not event.dblclick or ax not in home_limits:
             return
-        xlim, ylim = home_limits[ax]
-        ax.set_xlim(xlim)
-        ax.set_ylim(ylim)
+        reset(ax)
         fig.canvas.draw_idle()
 
-    fig.canvas.mpl_connect("scroll_event", on_scroll)
-    fig.canvas.mpl_connect("button_press_event", on_double_click)
+    def on_key(event):
+        if event.key in ("+", "=", "-"):
+            scale = 1.0 / base_scale if event.key in ("+", "=") else base_scale
+            if event.inaxes is not None and event.inaxes in home_limits:
+                targets = [event.inaxes]
+            else:
+                targets = list(home_limits)
+            for ax in targets:
+                if event.inaxes is ax and event.xdata is not None:
+                    x, y = event.xdata, event.ydata
+                else:
+                    x = 0.5 * sum(ax.get_xlim())
+                    y = 0.5 * sum(ax.get_ylim())
+                apply_zoom(ax, x, y, scale)
+            fig.canvas.draw_idle()
+        elif event.key == "0":
+            for ax in home_limits:
+                reset(ax)
+            fig.canvas.draw_idle()
+
+    # 把初始视野压入工具栏导航栈, 让 Home 按钮对滚轮缩放也生效
+    toolbar = getattr(fig.canvas, "toolbar", None)
+    if toolbar is not None and hasattr(toolbar, "push_current"):
+        toolbar.push_current()
+
+    return [
+        fig.canvas.mpl_connect("scroll_event", on_scroll),
+        fig.canvas.mpl_connect("button_press_event", on_double_click),
+        fig.canvas.mpl_connect("key_press_event", on_key),
+    ]
 
 
 def _install_value_labels(ax):
@@ -136,18 +181,29 @@ def _install_value_labels(ax):
     update()
 
 
+def make_figure_interactive(fig):
+    """(重新)给单个图窗安装滚轮缩放、格点读数与数值标注
+
+    可在 fig.clf() 重绘后再次调用: 会先断开上一次安装的回调,
+    避免滚轮事件重复叠加
+    """
+    for cid in getattr(fig, "_litho_cids", []):
+        fig.canvas.mpl_disconnect(cid)
+    fig._litho_cids = _install_scroll_zoom(fig)
+    fig._litho_interactive = True
+    for ax in fig.get_axes():
+        if ax.get_images():
+            ax.format_coord = _make_format_coord(ax)
+            _install_value_labels(ax)
+
+
 def interactive():
     """给当前所有已创建的图窗安装滚轮缩放、格点读数与数值标注"""
     for num in plt.get_fignums():
         fig = plt.figure(num)
         if getattr(fig, "_litho_interactive", False):
             continue
-        fig._litho_interactive = True
-        _install_scroll_zoom(fig)
-        for ax in fig.get_axes():
-            if ax.get_images():
-                ax.format_coord = _make_format_coord(ax)
-                _install_value_labels(ax)
+        make_figure_interactive(fig)
 
 
 def show():
@@ -160,7 +216,8 @@ def show():
     if has_image:
         side = int(np.sqrt(MAX_LABEL_CELLS))
         print(
-            "[litho.plot] 滚轮缩放, 双击复位, 悬停查看单点数值; "
+            "[litho.plot] 滚轮或 +/- 键缩放, 双击或 0 键复位 (工具栏 Home 也可), "
+            "悬停查看单点数值; "
             "放大到视野内不超过 %d x %d 格点时将显示全部格点数值" % (side, side)
         )
     plt.show()
