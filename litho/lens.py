@@ -6,8 +6,6 @@ NOTE: This is for Scalar Pupil Assumption, not Jones Pupil
       LensList is a Lens container, used for, e.g., robust mask synthesis
 """
 
-import copy
-
 import numpy as np
 import matplotlib.pyplot as plt
 
@@ -52,19 +50,14 @@ class Lens:
         self.detaf = 1.0 / self.fnum
         self.detag = 1.0 / self.gnum
 
-    def calPupil(self, shiftx=0, shifty=0):
-        fx = np.linspace(-1, 1, 2 * self.fnum + 1)
-        fy = np.linspace(-1, 1, 2 * self.gnum + 1)
-        FX, FY = np.meshgrid(fx - shiftx, fy - shifty, indexing="xy")
-
+    def _pupil_on(self, FX, FY):
+        """在任意归一化频率网格上求光瞳函数 (孔径 + 像差/离焦相位)"""
         R = np.sqrt(FX ** 2 + FY ** 2)
         TH = np.arctan2(FY, FX)
-        H = copy.deepcopy(R)
-        H = np.where(H > 1.0, 0.0, 1.0)
-        R[R > 1.0] = 0.0
+        H = np.where(R > 1.0, 0.0, 1.0)
+        R = np.where(R > 1.0, 0.0, R)
 
-        W = np.zeros((2 * self.gnum + 1, 2 * self.fnum + 1), dtype=complex)
-
+        W = np.zeros(R.shape, dtype=complex)
         for ii in range(len(self.Zn)):
             W = W + zerniken(self.Zn[ii], R, TH) * self.Cn[ii]
 
@@ -76,7 +69,26 @@ class Lens:
             # W = W + self.defocus/self.wavelength*\
             #         (np.sqrt(self.nLiquid**2-(self.na**2)*(R**2))-self.nLiquid)
             W = W + (self.na ** 2) / (2 * self.wavelength) * self.defocus * (R ** 2)
-        self.fdata = H * np.exp(-1j * 2 * (np.pi) * W)
+        return H * np.exp(-1j * 2 * (np.pi) * W)
+
+    def calPupil(self, shiftx=0, shifty=0):
+        fx = np.linspace(-1, 1, 2 * self.fnum + 1)
+        fy = np.linspace(-1, 1, 2 * self.gnum + 1)
+        FX, FY = np.meshgrid(fx - shiftx, fy - shifty, indexing="xy")
+        self.fdata = self._pupil_on(FX, FY)
+
+    def calPupilExtended(self):
+        """在 [-2, 2] 扩展网格 (4*fnum+1 点, 间隔不变) 上采样光瞳
+
+        TCC 频域直接构造需要 P(f_source + f), 其中 |f_source| <= 1,
+        |f| <= 1, 和的范围为 [-2, 2]; 源网格与核网格间隔相同 (1/fnum),
+        因此在扩展网格上采样一次, 之后按整数偏移切片即可
+        """
+        fx = np.linspace(-2, 2, 4 * self.fnum + 1)
+        fy = np.linspace(-2, 2, 4 * self.gnum + 1)
+        FX, FY = np.meshgrid(fx, fy, indexing="xy")
+        self.fdata_ext = self._pupil_on(FX, FY)
+        return self.fdata_ext
 
     def calPSF(self):
         normlize = 1  # self.detaf * self.detag

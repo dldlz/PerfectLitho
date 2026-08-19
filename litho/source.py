@@ -23,6 +23,12 @@ class Source:
     Source.data is used for Abbe fomulation
     Source.mdata is used for Hopkins fomulation, Mutual Intensity, TCC calculation
 
+    Source.pol 描述光源偏振态, 供向量成像 (tcc.PolarizedTCC) 使用:
+      "TE"          -- 切向 (方位角方向) 偏振, 高 NA 干涉衬度最好
+      "TM"          -- 径向偏振, 高 NA 下衬度损失最大
+      "X" / "Y"     -- 线偏振
+      "unpolarized" -- 非偏振 (TE/TM 各半)
+    标量成像 (tcc.TCC) 忽略该属性
     """
 
     def __init__(
@@ -49,6 +55,7 @@ class Source:
         self.shiftAngle = shiftAngle
         self.openAngle = openAngle
         self.type = source_type
+        self.pol = "unpolarized"
         self.fnum = 128
         self.gnum = 128
 

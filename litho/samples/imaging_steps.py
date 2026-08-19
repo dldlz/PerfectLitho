@@ -26,16 +26,26 @@
     step09  空间像逐阶累加过程
     step10  最终空间像 -> sigmoid resist model (litho.image.ImageHopkins.calRI) -> 胶像
     step11  不同离焦量下的空间像与胶像对比
+    step12  光源偏振 (TE/TM) 的向量成像对比: 偏振矢量示意 + 空间像差异
+    step13  ILT 逆光刻: 梯度下降反演掩模, OPC 前后胶像对比
+    step14  多版图画廊: 每类标准单元取 X1, 各自剂量优化后的 AI/胶像
+
+step10 起阈值不再固定 0.5, 而是剂量优化 (扫阈值取图形误差最小,
+对应工程上的 dose-to-size 标定)
 
 最后将全过程合成为 imaging_steps.gif 动图。
 """
 
+import copy
 import os
 import sys
 
 import numpy as np
 
 SAVE_ONLY = "--save-only" in sys.argv
+# --source annular|quasar|dipole|conventional, 默认 annular
+SOURCE_TYPE = (sys.argv[sys.argv.index("--source") + 1]
+               if "--source" in sys.argv else "annular")
 if SAVE_ONLY:
     import matplotlib
     matplotlib.use("Agg")
@@ -46,7 +56,8 @@ from litho.config import PATH
 from litho.mask import Mask
 from litho.source import Source
 from litho.lens import Lens
-from litho.tcc import TCC
+from litho.ilt import ILT
+from litho.tcc import TCC, PolarizedTCC
 from litho.plot import make_figure_interactive
 
 FNUM = 32
@@ -58,8 +69,15 @@ LAYER = 11
 RESIST_THRESHOLD = 0.5  # sigmoid 阈值 (归一化 AI), 对应 image.py 的 resist_t
 RESIST_A = 80           # sigmoid 陡峭度, 对应 image.py 的 resist_a
 DEFOCUS_LIST = [0.0, 100.0, 200.0]  # nm, 离焦对比用
+ILT_ITER = 15           # ILT 梯度下降迭代次数
+# 多版图画廊: 每类标准单元取 X1 (尺寸需能放进计算窗口 D)
+GALLERY_CELLS = ["INV_X1", "NAND2_X1", "NOR2_X1",
+                 "AND2_X1", "OAI22_X1", "XOR2_X1"]
 
-OUTDIR = os.path.join(str(PATH.repo), "output", "imaging_steps")
+OUTDIR = os.path.join(
+    str(PATH.repo), "output",
+    "imaging_steps" if SOURCE_TYPE == "annular"
+    else "imaging_steps_" + SOURCE_TYPE)
 FRAME_SIZE = (8, 7.2)   # GIF 帧统一尺寸 (英寸), 底部留出讲解文字空间
 FRAME_DPI = 100
 
@@ -113,13 +131,16 @@ if __name__ == "__main__":
     zoom = 3 * FNUM
     sl_spec = slice(c - zoom, c + zoom)
 
-    print("Step 3: 照明 -- 环形光源, 每个点是一个入射方向")
+    print("Step 3: 照明 -- %s 光源, 每个点是一个入射方向" % SOURCE_TYPE)
     s = Source()
     s.fnum = s.gnum = FNUM
     s.na = NA
-    s.type = "annular"
+    s.type = SOURCE_TYPE
     s.sigma_in = 0.6
     s.sigma_out = 0.8
+    if SOURCE_TYPE == "quasar":
+        s.shiftAngle = np.pi / 4    # 四个极点位于对角线 (标准 quasar)
+        s.openAngle = np.pi / 12    # 每极半张角 15 度
     s.update()
     s.ifft()
 
@@ -183,6 +204,25 @@ if __name__ == "__main__":
 
     print("Step 10: 成像 -- 归一化空间像经 sigmoid resist model 得到胶像")
     ai = partials[-1] / AI_max
+
+    def dose_optimize(ai_img, target_img, win_):
+        """剂量优化 (工程上的 dose-to-size): 扫阈值取图形误差最小
+
+        sigmoid 很陡, RI > 0.5 等价于 AI > t, 直接按硬阈值扫描
+        """
+        aw, tw = ai_img[win_], target_img[win_]
+        best = None
+        for th in np.linspace(0.05, 0.75, 141):
+            err = np.count_nonzero((aw > th) != tw)
+            if best is None or err < best[0]:
+                best = (err, th)
+        return best  # (误差像素数, 最优阈值)
+
+    _err0 = np.count_nonzero((ai[win] > RESIST_THRESHOLD) != (m.data > 0.5)[win])
+    ERR_OPT, TH_OPT = dose_optimize(ai, m.data > 0.5, win)
+    print("  剂量优化: 阈值 %.2f -> %.3f, 图形误差 %d -> %d 像素"
+          % (RESIST_THRESHOLD, TH_OPT, _err0, ERR_OPT))
+    RESIST_THRESHOLD = TH_OPT      # 之后各步 (含 step11/13) 统一用最优剂量
     RI = resist_model(ai)          # 与 image.py calRI() 相同
     resist = RI > 0.5              # 显影后的二值图形
 
@@ -214,6 +254,68 @@ if __name__ == "__main__":
         print("  defocus = %.0f nm ..." % dz)
         ai_defocus.append(aerial_at_defocus(dz))
     ai_defocus = [a / AI_max for a in ai_defocus]
+
+    print("Step 12: 偏振 -- 高 NA 向量成像, TE/TM 空间像对比")
+
+    def aerial_polarized(pol):
+        tp = PolarizedTCC(s, lens, pol=pol)
+        tp.calMutualIntensity()
+        tp.calSpatTCC()
+        tp.svd()
+        op = np.argsort(np.abs(tp.coefs))[::-1]
+        cs = tp.coefs[op]
+        ks = tp.kernels[:, :, op]
+        ai_p = np.zeros((m.y_gridnum, m.x_gridnum))
+        for k in range(tp.order):
+            e = np.zeros((m.y_gridnum, m.x_gridnum), dtype=np.complex128)
+            e[x1:x2, x1:x2] = ks[:, :, k] * m.fdata[x1:x2, x1:x2]
+            f = np.fft.fftshift(np.fft.ifft2(np.fft.ifftshift(e)))
+            ai_p += cs[k] * np.abs(f) ** 2
+        return ai_p / AI_max  # 与标量主链路共用归一化, 便于直接对比
+
+    ai_pol = {}
+    for pol in ("TE", "TM"):
+        print("  pol = %s ..." % pol)
+        ai_pol[pol] = aerial_polarized(pol)
+
+    print("Step 13: ILT -- 梯度下降反演掩模, 目标 = 设计版图")
+    m_ilt = copy.deepcopy(m)          # ILT 会原位修改掩模, 用副本
+    ilt = ILT(m_ilt, t)
+    # 以原始掩模的峰值 AI 归一化, 使 sigmoid 阈值与 Step 10 一致
+    ilt.image.calAI()
+    ilt.image.coefs = t.coefs / ilt.image.AI.max()
+    ilt.image.resist_a = RESIST_A
+    ilt.image.resist_t = RESIST_THRESHOLD
+    ilt.stepSize = 0.4
+    ilt.run(ILT_ITER)
+    # 最后一次更新后再前向一遍, 得到与最终掩模对应的像
+    ilt.image.mask.maskfft()
+    ilt.image.calAI()
+    ilt.image.calRI()
+    mask_opt = ilt.maskdata           # 连续 [0,1] 优化掩模
+    resist_ilt = ilt.image.RI > 0.5   # OPC 后的胶像
+    ilt_error = np.array(ilt.error)
+
+    print("Step 14: 多版图画廊 -- 每类标准单元取 X1, 各算 AI/RI")
+    gallery = []
+    for cell_name in GALLERY_CELLS:
+        print("  %s ..." % cell_name)
+        mg = Mask()
+        mg.x_gridsize = mg.y_gridsize = GRIDSIZE
+        mg.openGDS(PATH.gdsdir / (cell_name + ".gds"), layername=LAYER,
+                   pixels_per_um=100, window=(D, D))
+        mg.maskfft()
+        ai_g = np.zeros((mg.y_gridnum, mg.x_gridnum))
+        for k in range(t.order):
+            e = np.zeros((mg.y_gridnum, mg.x_gridnum), dtype=np.complex128)
+            e[x1:x2, x1:x2] = kernels[:, :, k] * mg.fdata[x1:x2, x1:x2]
+            f = np.fft.fftshift(np.fft.ifft2(np.fft.ifftshift(e)))
+            ai_g += coefs[k] * np.abs(f) ** 2
+        ai_g /= ai_g.max()
+        win_g, ext_g = pattern_window(mg.data)
+        err_g, th_g = dose_optimize(ai_g, mg.data > 0.5, win_g)
+        gallery.append((cell_name, mg.data, ai_g, ai_g > th_g,
+                        th_g, err_g, win_g, ext_g))
 
     # ================= 绘图函数 =================
     def draw_step01(fig):
@@ -247,7 +349,8 @@ if __name__ == "__main__":
 
     def draw_step03(fig):
         ax = fig.subplots()
-        fig.suptitle("Step 3: Illumination source (annular)", fontsize=13)
+        fig.suptitle("Step 3: Illumination source (%s)" % SOURCE_TYPE,
+                     fontsize=13)
         im = ax.imshow(s.data, cmap="jet", extent=[-1, 1, -1, 1],
                        origin="lower")
         fig.colorbar(im, ax=ax)
@@ -255,7 +358,8 @@ if __name__ == "__main__":
         ax.set_ylabel("fy (normalized)")
         add_caption(fig, (
             "The condenser illuminates the mask from many directions at once; this map\n"
-            "shows the source intensity in the pupil plane (annular, sigma 0.6-0.8).\n"
+            "shows the source intensity in the pupil plane (%s, sigma 0.6-0.8).\n"
+            % SOURCE_TYPE +
             "Each source point is a mutually incoherent plane wave that shifts the mask\n"
             "spectrum across the pupil -- off-axis illumination lets higher orders through."))
 
@@ -337,13 +441,23 @@ if __name__ == "__main__":
         ax = fig.add_subplot(2, 4, 1)
         ax.semilogy(np.arange(1, len(coefs) + 1), coefs / coefs[0], "o-")
         ax.set_title("spectrum", fontsize=9)
+        ax.set_xlabel("kernel index", fontsize=8)
+        ax.set_ylabel(r"$\lambda_i/\lambda_1$", fontsize=8)
+        ax.tick_params(labelsize=7)
         ax.grid(alpha=0.3)
         for ii in range(min(7, kernels.shape[2])):
             ax = fig.add_subplot(2, 4, ii + 2)
-            ax.imshow(np.abs(kernels[:, :, ii]), cmap="jet", origin="lower")
+            # kernel 定义在归一化频率网格上: f 单位 NA/lambda, 范围 [-1, 1]
+            ax.imshow(np.abs(kernels[:, :, ii]), cmap="jet", origin="lower",
+                      extent=[-1, 1, -1, 1])
             ax.set_title("kernel %d" % (ii + 1), fontsize=9)
-            ax.set_xticks([])
-            ax.set_yticks([])
+            ax.set_xticks([-1, 0, 1])
+            ax.set_yticks([-1, 0, 1])
+            ax.tick_params(labelsize=7)
+            if ii + 2 > 4:                      # 下面一行
+                ax.set_xlabel(r"$f_x\ /\ (NA/\lambda)$", fontsize=8)
+            if (ii + 2) % 4 == 1:               # 最左一列
+                ax.set_ylabel(r"$f_y\ /\ (NA/\lambda)$", fontsize=8)
         add_caption(fig, (
             "The transmission cross coefficients (TCC) fuse source coherence (Step 6) and\n"
             "pupil (Step 4) into a single operator describing the whole optical system.\n"
@@ -424,9 +538,9 @@ if __name__ == "__main__":
         add_caption(fig, (
             "The photoresist converts the smooth aerial image into a printed pattern via\n"
             "a sigmoid response (same model as litho.image.ImageHopkins.calRI):\n"
-            "RI = 1/(1+exp(-a(AI-t))) with a = %d, t = %.2f. The steep slope makes it act\n"
-            "almost like a hard threshold; developing then yields the binary pattern.\n"
-            "Rounded corners and line-end pullback vs the layout are optical proximity effects."
+            "RI = 1/(1+exp(-a(AI-t))) with a = %d, t = %.2f. The threshold is dose-optimized:\n"
+            "swept to minimize pattern error vs the layout, mimicking the fab's dose-to-size\n"
+            "calibration. Rounded corners and line-end pullback are optical proximity effects."
             % (RESIST_A, RESIST_THRESHOLD)))
 
     def draw_step11(fig):
@@ -454,6 +568,150 @@ if __name__ == "__main__":
             "The usable focus budget (depth of focus) ~ wavelength / NA^2 = %.0f nm here,\n"
             "which is why 200 nm of defocus is already destructive."
             % (WAVELENGTH / NA ** 2)))
+
+    def draw_step12(fig):
+        axes = fig.subplots(2, 3)
+        fig.suptitle("Step 12: Source polarization (vector imaging, TE/TM)",
+                     fontsize=13)
+
+        # 上排: TE/TM 偏振矢量示意 + TM 纵向分量损耗
+        g = np.linspace(-0.85, 0.85, 11)
+        GX, GY = np.meshgrid(g, g)
+        inside = GX ** 2 + GY ** 2 <= 0.9 ** 2
+        phi = np.arctan2(GY, GX)
+        theta_c = np.linspace(0, 2 * np.pi, 200)
+        for ax, ttl, (U, V) in (
+            (axes[0, 0], "TE: E tangential", (-np.sin(phi), np.cos(phi))),
+            (axes[0, 1], "TM: E radial", (np.cos(phi), np.sin(phi))),
+        ):
+            ax.fill(np.concatenate([0.8 * np.cos(theta_c),
+                                    0.6 * np.cos(theta_c[::-1])]),
+                    np.concatenate([0.8 * np.sin(theta_c),
+                                    0.6 * np.sin(theta_c[::-1])]),
+                    color="0.88", zorder=0)
+            ax.plot(np.cos(theta_c), np.sin(theta_c), "k-", lw=1.2)
+            ax.quiver(GX[inside], GY[inside], U[inside], V[inside],
+                      color="tab:blue", pivot="mid", scale=13, width=0.008)
+            ax.set_title(ttl, fontsize=10)
+            ax.set_xlim(-1.1, 1.1)
+            ax.set_ylim(-1.1, 1.1)
+            ax.set_aspect("equal")
+            ax.set_xticks([])
+            ax.set_yticks([])
+        RX, RY = np.meshgrid(np.linspace(-1, 1, 150),
+                             np.linspace(-1, 1, 150))
+        RR = np.sqrt(RX ** 2 + RY ** 2)
+        sin2 = np.clip(RR * NA / 1.414, 0, 1) ** 2
+        sin2[RR > 1] = np.nan
+        im = axes[0, 2].imshow(sin2, cmap="magma", vmin=0, vmax=1,
+                               extent=[-1, 1, -1, 1], origin="lower")
+        axes[0, 2].set_title("TM z-fraction sin$^2$(t)", fontsize=10)
+        axes[0, 2].set_xticks([])
+        axes[0, 2].set_yticks([])
+        fig.colorbar(im, ax=axes[0, 2], shrink=0.75)
+
+        # 下排: scalar / TE / TM 空间像 (同一归一化)
+        im = axes[1, 0].imshow(ai[win], cmap="jet", vmin=0, vmax=1,
+                               extent=ext, origin="lower")
+        axes[1, 0].set_title("AI scalar (peak %.2f)" % ai[win].max(),
+                             fontsize=10)
+        for ax, pol in ((axes[1, 1], "TE"), (axes[1, 2], "TM")):
+            a = ai_pol[pol]
+            im = ax.imshow(a[win], cmap="jet", vmin=0, vmax=1,
+                           extent=ext, origin="lower")
+            ax.set_title("AI %s (peak %.2f)" % (pol, a[win].max()),
+                         fontsize=10)
+        for ax in axes[1]:
+            ax.set_xticks([])
+            ax.set_yticks([])
+        add_caption(fig, (
+            "At NA = 1.35 light converges at up to ~58 deg inside the immersion fluid, so\n"
+            "polarization matters: for each source point the field splits into TE (tangential,\n"
+            "stays transverse, full interference contrast) and TM (radial, tilts with the ray;\n"
+            "its z-component -- up to sin^2(t) of the energy at the pupil edge -- does not\n"
+            "modulate). TE illumination therefore keeps the highest contrast, TM the lowest;\n"
+            "the scalar model ignores this and is optimistic. Computed with PolarizedTCC."))
+        # 布局定好后再放 colorbar (独立轴, 避免压在面板上)
+        fig.subplots_adjust(right=0.88)
+        cax = fig.add_axes([0.9, 0.3, 0.018, 0.22])
+        fig.colorbar(im, cax=cax)
+
+    def draw_step13(fig):
+        axes = fig.subplots(2, 3)
+        fig.suptitle("Step 13: Inverse lithography (ILT / OPC)", fontsize=13)
+
+        axes[0, 0].imshow(m.data[win], cmap="gray", extent=ext,
+                          origin="lower")
+        axes[0, 0].set_title("target layout", fontsize=10)
+
+        im = axes[0, 1].imshow(mask_opt[win], cmap="gray", vmin=0, vmax=1,
+                               extent=ext, origin="lower")
+        axes[0, 1].set_title("ILT mask (continuous)", fontsize=10)
+
+        axes[0, 2].imshow(mask_opt[win] > 0.5, cmap="gray", extent=ext,
+                          origin="lower")
+        axes[0, 2].set_title("ILT mask (binarized)", fontsize=10)
+
+        axes[1, 0].imshow(resist[win], cmap="gray", extent=ext,
+                          origin="lower")
+        axes[1, 0].contour(m.data[win], [0.5], colors="r", linewidths=0.8,
+                           extent=ext)
+        axes[1, 0].set_title("printed: original mask", fontsize=10)
+
+        axes[1, 1].imshow(resist_ilt[win], cmap="gray", extent=ext,
+                          origin="lower")
+        axes[1, 1].contour(m.data[win], [0.5], colors="r", linewidths=0.8,
+                           extent=ext)
+        axes[1, 1].set_title("printed: ILT mask", fontsize=10)
+
+        for ax in list(axes[0]) + [axes[1, 0], axes[1, 1]]:
+            ax.set_xticks([])
+            ax.set_yticks([])
+
+        axes[1, 2].semilogy(np.arange(1, len(ilt_error) + 1), ilt_error,
+                            "o-", ms=3)
+        axes[1, 2].set_title("cost vs iteration", fontsize=10)
+        axes[1, 2].set_xlabel("iteration", fontsize=9)
+        axes[1, 2].tick_params(labelsize=8)
+        axes[1, 2].grid(alpha=0.3)
+
+        add_caption(fig, (
+            "ILT inverts the imaging chain: parametrize the mask as m=(1+cos(theta))/2\n"
+            "(keeps m in [0,1]), form the resist image through the same SOCS kernels and\n"
+            "sigmoid model, and minimize ||RI - target||^2 by steepest descent with an\n"
+            "analytic adjoint gradient (litho.ilt.ILT, %d iterations). The optimizer grows\n"
+            "assist features and edge corrections; red contour = design intent."
+            % ILT_ITER))
+
+    def make_gallery_page(page_idx, items):
+        def draw(fig):
+            axes = fig.subplots(len(items), 3)
+            fig.suptitle("Step 14: Gallery -- mask / AI / printed (page %d)"
+                         % (page_idx + 1), fontsize=13)
+            for r, (name, mdata, ai_g, ri_g, th_g, err_g,
+                    win_g, ext_g) in enumerate(items):
+                axes[r, 0].imshow(mdata[win_g], cmap="gray", extent=ext_g,
+                                  origin="lower")
+                axes[r, 0].set_ylabel(name, fontsize=10)
+                axes[r, 1].imshow(ai_g[win_g], cmap="jet", vmin=0, vmax=1,
+                                  extent=ext_g, origin="lower")
+                axes[r, 2].imshow(ri_g[win_g], cmap="gray", extent=ext_g,
+                                  origin="lower")
+                axes[r, 2].contour(mdata[win_g], [0.5], colors="r",
+                                   linewidths=0.6, extent=ext_g)
+                axes[r, 2].set_title("t=%.2f, err=%d px" % (th_g, err_g),
+                                     fontsize=8)
+                for ax in axes[r]:
+                    ax.set_xticks([])
+                    ax.set_yticks([])
+            axes[0, 0].set_title("mask", fontsize=10)
+            axes[0, 1].set_title("aerial image", fontsize=10)
+            add_caption(fig, (
+                "The same optical system (source + pupil + TCC kernels) applied to one X1\n"
+                "cell per logic family. Each layout gets its own dose-to-size threshold\n"
+                "(swept to minimize pattern error, printed above each panel). Denser, more\n"
+                "2D-rich layouts show larger proximity effects at the same illumination."))
+        return "step14_gallery_%d.png" % (page_idx + 1), draw
 
     def make_accum_page(ii):
         def draw(fig):
@@ -503,6 +761,11 @@ if __name__ == "__main__":
     PAGES += [make_defocus_page(dz, a)
               for dz, a in zip(DEFOCUS_LIST, ai_defocus)]
     PAGES.append(("step11_defocus.png", draw_step11))
+    PAGES.append(("step12_polarization.png", draw_step12))
+    PAGES.append(("step13_ilt.png", draw_step13))
+    GALLERY_PAGES = [make_gallery_page(pi, gallery[pi * 3:(pi + 1) * 3])
+                     for pi in range((len(gallery) + 2) // 3)]
+    PAGES += GALLERY_PAGES
 
     # ================= 保存图片 =================
     print("保存各步骤图片 ...")
@@ -520,7 +783,9 @@ if __name__ == "__main__":
         + ["frame_accum_%d.png" % (ii + 1) for ii in range(t.order)]
         + ["step10_final.png"]
         + ["frame_defocus_%.0f.png" % dz for dz in DEFOCUS_LIST]
-        + ["step11_defocus.png"]
+        + ["step11_defocus.png", "step12_polarization.png",
+           "step13_ilt.png"]
+        + [name for name, _ in GALLERY_PAGES]
     )
     images = [Image.open(paths[n]).convert("P", palette=Image.ADAPTIVE)
               for n in seq_names]

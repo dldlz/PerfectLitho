@@ -58,17 +58,19 @@ class ImageHopkins:
                 )
 
     def calAI(self):  # much faster than calAIold()
-        AI_freq_dense = np.zeros(
-            (self.mask.y_gridnum, self.mask.x_gridnum), dtype=np.complex128
-        )
-        AI_freq_sparse = np.zeros(
-            (int(self.y2 - self.y1), int(self.x2 - self.x1)), dtype=np.complex128
-        )
+        """频域法: 空间像谱 = 各核相干场谱的互相关加权和
+
+        注意强度谱带宽是场谱的两倍 (2*NA/lambda), 必须用完整线性
+        卷积 ("full", 支持域 2 倍核宽) 而不能截断回卷, 否则密集图形
+        的高频干涉项会被丢弃/混叠
+        """
+        self.x1, self.x2 = int(self.x1), int(self.x2)
+        self.y1, self.y2 = int(self.y1), int(self.y2)
+        ky = self.y2 - self.y1  # 核高 (2*gnum+1)
+        kx = self.x2 - self.x1
+
+        AI_freq_full = np.zeros((2 * ky - 1, 2 * kx - 1), dtype=np.complex128)
         for ii in range(self.order):
-            self.x1 = int(self.x1)
-            self.x2 = int(self.x2)
-            self.y1 = int(self.y1)
-            self.y2 = int(self.y2)
             e_field = (
                 self.kernels[:, :, ii]
                 * self.mask.fdata[self.y1 : self.y2, self.x1 : self.x2]
@@ -77,9 +79,16 @@ class ImageHopkins:
                 np.conj(np.rot90(self.kernels[:, :, ii], 2))
                 * self.mask.fdata[self.y1 : self.y2, self.x1 : self.x2]
             )
-            AA = sg.convolve2d(e_field, e_field_conj, "same", "wrap")
-            AI_freq_sparse += self.coefs[ii] * AA
-        AI_freq_dense[self.y1 : self.y2, self.x1 : self.x2] = AI_freq_sparse
+            AI_freq_full += self.coefs[ii] * sg.fftconvolve(
+                e_field, e_field_conj, "full"
+            )
+
+        AI_freq_dense = np.zeros(
+            (self.mask.y_gridnum, self.mask.x_gridnum), dtype=np.complex128
+        )
+        yc = int(np.floor(self.mask.y_gridnum / 2))
+        xc = int(np.floor(self.mask.x_gridnum / 2))
+        AI_freq_dense[yc - ky + 1 : yc + ky, xc - kx + 1 : xc + kx] = AI_freq_full
 
         # 多线程 pocketfft (scipy.fft), 免去 pyfftw 的规划开销
         spat = sfft.ifft2(np.fft.ifftshift(AI_freq_dense), workers=-1)
