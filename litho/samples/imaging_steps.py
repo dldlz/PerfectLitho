@@ -4,6 +4,8 @@
 
     python -m litho.samples.imaging_steps              # 保存图片+动图, 然后进入交互查看
     python -m litho.samples.imaging_steps --save-only  # 只保存, 不开窗口
+    python -m litho.samples.imaging_steps --retrain-cm1 [--cm1-pop 48 --cm1-gen 70]
+                                                       # 重新标定 step10b 的胶模型
 
 交互查看器 (单窗口):
     <- / ->  或 p / n   前后切换步骤 (可随时退回上一步)
@@ -24,14 +26,17 @@
     step07  TCC 奇异值谱与 SOCS 本征核
     step08  各阶核的频域滤波与相干场强度
     step09  空间像逐阶累加过程
-    step10  最终空间像 -> sigmoid resist model (litho.image.ImageHopkins.calRI) -> 胶像
+    step10  最终空间像 -> 常数阈值 sigmoid 胶像 (基线)
+    step10b 黑盒晶圆数据 -> 遗传算法标定 CM1 -> 带空间效应的胶像
     step11  不同离焦量下的空间像与胶像对比
     step12  光源偏振 (TE/TM) 的向量成像对比: 偏振矢量示意 + 空间像差异
     step13  ILT 逆光刻: 梯度下降反演掩模, OPC 前后胶像对比
     step14  多版图画廊: 每类标准单元取 X1, 各自剂量优化后的 AI/胶像
 
 step10 起阈值不再固定 0.5, 而是剂量优化 (扫阈值取图形误差最小,
-对应工程上的 dose-to-size 标定)
+对应工程上的 dose-to-size 标定). step10b 的 CM1 参数来自独立 test-key
+数据的遗传算法标定; 默认读 output/resist_cm1/cm1_model.json 缓存,
+用 --retrain-cm1 可强制重新生成黑盒晶圆数据并标定.
 
 最后将全过程合成为 imaging_steps.gif 动图。
 """
@@ -52,6 +57,7 @@ if SAVE_ONLY:
 import matplotlib.pyplot as plt
 from PIL import Image
 
+from litho.blackbox import Perturbation, calibrate_from_wafer
 from litho.config import PATH
 from litho.mask import Mask
 from litho.source import Source
@@ -68,6 +74,11 @@ GDS = "NOR2_X2.gds"
 LAYER = 11
 RESIST_THRESHOLD = 0.5  # sigmoid 阈值 (归一化 AI), 对应 image.py 的 resist_t
 RESIST_A = 80           # sigmoid 陡峭度, 对应 image.py 的 resist_a
+RETRAIN_CM1 = "--retrain-cm1" in sys.argv
+CM1_POP = (int(sys.argv[sys.argv.index("--cm1-pop") + 1])
+           if "--cm1-pop" in sys.argv else 48)
+CM1_GEN = (int(sys.argv[sys.argv.index("--cm1-gen") + 1])
+           if "--cm1-gen" in sys.argv else 70)
 DEFOCUS_LIST = [0.0, 100.0, 200.0]  # nm, 离焦对比用
 ILT_ITER = 15           # ILT 梯度下降迭代次数
 # 多版图画廊: 每类标准单元取 X1 (尺寸需能放进计算窗口 D)
@@ -80,6 +91,8 @@ OUTDIR = os.path.join(
     else "imaging_steps_" + SOURCE_TYPE)
 FRAME_SIZE = (8, 7.2)   # GIF 帧统一尺寸 (英寸), 底部留出讲解文字空间
 FRAME_DPI = 100
+CM1_CACHE = os.path.join(str(PATH.repo), "output", "resist_cm1",
+                         "cm1_model.json")
 
 
 def save_step(fig, name):
@@ -225,6 +238,23 @@ if __name__ == "__main__":
     RESIST_THRESHOLD = TH_OPT      # 之后各步 (含 step11/13) 统一用最优剂量
     RI = resist_model(ai)          # 与 image.py calRI() 相同
     resist = RI > 0.5              # 显影后的二值图形
+
+    print("Step 10b: 胶模型标定 -- 黑盒晶圆 CD + 遗传算法 -> CM1")
+    if RETRAIN_CM1 and os.path.exists(CM1_CACHE):
+        os.remove(CM1_CACHE)
+    cm1_model = calibrate_from_wafer(
+        t, FNUM, gridsize=GRIDSIZE, cache=CM1_CACHE,
+        perturb=Perturbation(cd_noise=0.4, dose_sigma=0.005, seed=3),
+        pop_size=CM1_POP, generations=CM1_GEN,
+    )
+    # 必须喂绝对空间像 (clear field = 1), 与标定时 gauge 的归一化一致.
+    # 上面的 ai 除过本版图的峰值, 那只是为了给 sigmoid 扫 dose-to-size,
+    # 换一个版图就换一个标度, 标定好的阈值无法搬过来
+    cm1_signal = cm1_model.signal(partials[-1], GRIDSIZE)
+    cm1_resist = cm1_signal > cm1_model.threshold
+    cm1_range = np.ptp(cm1_signal[win])
+    cm1_latent = ((cm1_signal - cm1_model.threshold)
+                  / (cm1_range if cm1_range > 0 else 1.0))
 
     print("Step 11: 离焦 -- 不同 defocus 下重新计算 TCC 并成像")
 
@@ -543,6 +573,71 @@ if __name__ == "__main__":
             "calibration. Rounded corners and line-end pullback are optical proximity effects."
             % (RESIST_A, RESIST_THRESHOLD)))
 
+    def draw_step10b(fig):
+        axes = fig.subplots(2, 2)
+        fig.suptitle("Step 10b: Black-box calibration -> CM1 resist model",
+                     fontsize=13)
+
+        axes[0, 0].imshow(resist[win], cmap="gray", extent=ext,
+                          origin="lower")
+        axes[0, 0].contour(m.data[win], [0.5], colors="r",
+                           linewidths=0.8, extent=ext)
+        axes[0, 0].set_title("constant threshold (red = layout)",
+                             fontsize=10)
+
+        axes[0, 1].imshow(cm1_resist[win], cmap="gray", extent=ext,
+                          origin="lower")
+        axes[0, 1].contour(m.data[win], [0.5], colors="r",
+                           linewidths=0.8, extent=ext)
+        axes[0, 1].contour(ai[win], [RESIST_THRESHOLD], colors="tab:cyan",
+                           linewidths=0.8, linestyles="--", extent=ext)
+        axes[0, 1].set_title("CM1 (cyan = constant-threshold edge)",
+                             fontsize=10)
+
+        lim = max(0.1, np.nanpercentile(np.abs(cm1_latent[win]), 85))
+        im = axes[1, 0].imshow(
+            cm1_latent[win], cmap="coolwarm", vmin=-lim, vmax=lim,
+            extent=ext, origin="lower",
+        )
+        axes[1, 0].contour(cm1_latent[win], [0.0], colors="k",
+                           linewidths=0.7, extent=ext)
+        axes[1, 0].set_title("CM1 latent image (zero = printed edge)",
+                             fontsize=10)
+        fig.colorbar(im, ax=axes[1, 0], shrink=0.78)
+
+        axes[1, 1].axis("off")
+        term_rows = [
+            "%-18s  s=%5.1f  c=%+.3f" % (term.label[:18],
+                                          term.sigma, term.c)
+            for term in cm1_model.terms
+        ]
+        axes[1, 1].text(
+            0.0, 0.98,
+            "test-key layouts\n"
+            "       | optical model\n"
+            "black-box wafer + perturbed CD measurements\n"
+            "       | GA minimizes RMS CD residual\n"
+            "CM1:  R = sum c_n M_n, contour R = t\n\n"
+            + "\n".join(term_rows)
+            + "\nthreshold = %.4f" % cm1_model.threshold,
+            transform=axes[1, 1].transAxes, va="top", fontsize=7.7,
+            family="monospace", linespacing=1.3,
+        )
+        for ax in axes[0]:
+            ax.set_xticks([])
+            ax.set_yticks([])
+        axes[1, 0].set_xticks([])
+        axes[1, 0].set_yticks([])
+
+        add_caption(fig, (
+            "The Step 10 threshold is pointwise: it carries no resist transport length, so\n"
+            "every proximity effect must come from the optics. CM1 replaces it with a sum of\n"
+            "Gauss-Laguerre diffusion, nonlinearity, curvature and long-range terms, and its\n"
+            "sigmas/coefficients/threshold are fitted as a black box -- perturbed test-key CDs\n"
+            "into a genetic algorithm (litho.samples.resist_cm1 does this and scores it). Note\n"
+            "the doses differ: the threshold above was refit to THIS layout, while CM1 keeps\n"
+            "the dose it was calibrated at, which is all a real flow ever gets to do."))
+
     def draw_step11(fig):
         axes = fig.subplots(2, len(DEFOCUS_LIST))
         fig.suptitle("Step 11: Impact of defocus on the aerial image",
@@ -560,7 +655,6 @@ if __name__ == "__main__":
             for ax in (axes[0, jj], axes[1, jj]):
                 ax.set_xticks([])
                 ax.set_yticks([])
-        fig.colorbar(im, ax=axes[0].tolist(), shrink=0.8)
         add_caption(fig, (
             "The full imaging chain is recomputed with the defocus phase of Step 4b in the\n"
             "pupil (all images normalized to the in-focus peak). Defocus lowers contrast\n"
@@ -568,6 +662,13 @@ if __name__ == "__main__":
             "The usable focus budget (depth of focus) ~ wavelength / NA^2 = %.0f nm here,\n"
             "which is why 200 nm of defocus is already destructive."
             % (WAVELENGTH / NA ** 2)))
+        # colorbar 要等 add_caption 重排完 subplot 再放: 它自己不跟着动,
+        # 提前建好会被扩回原位的右侧面板压在下面
+        fig.subplots_adjust(right=0.87)
+        box = axes[0, -1].get_position()
+        cax = fig.add_axes([0.895, box.y0 + 0.12 * box.height,
+                            0.018, 0.76 * box.height])
+        fig.colorbar(im, cax=cax)
 
     def draw_step12(fig):
         axes = fig.subplots(2, 3)
@@ -758,6 +859,7 @@ if __name__ == "__main__":
     ]
     PAGES += [make_accum_page(ii) for ii in range(t.order)]
     PAGES.append(("step10_final.png", draw_step10))
+    PAGES.append(("step10b_cm1.png", draw_step10b))
     PAGES += [make_defocus_page(dz, a)
               for dz, a in zip(DEFOCUS_LIST, ai_defocus)]
     PAGES.append(("step11_defocus.png", draw_step11))
@@ -781,7 +883,7 @@ if __name__ == "__main__":
     seq_names = (
         [name for name, _ in PAGES[:9]]                    # step1-4, 4b, 5-8
         + ["frame_accum_%d.png" % (ii + 1) for ii in range(t.order)]
-        + ["step10_final.png"]
+        + ["step10_final.png", "step10b_cm1.png"]
         + ["frame_defocus_%.0f.png" % dz for dz in DEFOCUS_LIST]
         + ["step11_defocus.png", "step12_polarization.png",
            "step13_ilt.png"]

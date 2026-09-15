@@ -4,3 +4,6 @@ scipy
 matplotlib
 scikit-image
 klayout
+jinja2
+pyyaml
+textual

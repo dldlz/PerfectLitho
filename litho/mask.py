@@ -3,9 +3,18 @@ import matplotlib.pyplot as plt
 import numpy as np
 import scipy.fft as sfft
 import scipy.signal as sg
-from PIL import Image, ImageDraw
 
 from litho.config import PATH
+from litho.raster import DEFAULT_SUBDIV, CoverageLUT, rasterize
+
+
+def _perimeter(pts):
+    """多边形周长, 首尾是否闭合都能算"""
+    p = np.asarray(pts, dtype=float)
+    if len(p) > 1 and np.allclose(p[0], p[-1]):
+        p = p[:-1]
+    d = np.roll(p, -1, axis=0) - p
+    return float(np.sum(np.hypot(d[:, 0], d[:, 1])))
 
 
 class Mask:
@@ -13,10 +22,17 @@ class Mask:
 
     Binary Mask
 
+    版图多边形栅格化为 self.data: 像素值 = 该像素被图形覆盖的面积比例
+    (float64, 0~1), 即理想二值掩模透过率在像素上的平均. 落在图形内部/
+    外部的像素仍是 1/0, 只有边穿过的像素取灰度 -- 因此 data > 0.5 的
+    等值线就是多边形的边, 精度不受 gridsize 限制 (见 litho.raster)
+
     Args:
         x/ymax: for the computing area
         x/y_gridsize: the simulated size of the area. Different value are supported. 2nm
         CD: used for method poly2mask, 45nm
+        raster_subdiv: 栅格化查找表的亚像素细分数, 决定边位置的量化台阶
+            (gridsize / raster_subdiv), 默认 1024
 
     .. plot::
        :include-source:
@@ -52,12 +68,35 @@ class Mask:
 
     """
 
-    def __init__(self, xmax=500, ymax=500, x_gridsize=1, y_gridsize=1, CD=45):
+    def __init__(self, xmax=500, ymax=500, x_gridsize=1, y_gridsize=1, CD=45,
+                 raster_subdiv=DEFAULT_SUBDIV):
         self.x_range = [-xmax, xmax]  # nm
         self.y_range = [-ymax, ymax]
         self.x_gridsize = x_gridsize  # nm
         self.y_gridsize = y_gridsize
         self.CD = CD
+        self.raster_lut = CoverageLUT(raster_subdiv)
+
+    def _rasterize(self, polys):
+        """多边形 -> 覆盖率位图, 写入 self.data 与 self.perimeter
+
+        像素值是该像素被图形覆盖的面积比例 (见 litho.raster), 不是
+        中心点内外的 0/1: 边落在像素中间时给出灰度, 边的位置因而连续
+        可分辨到亚像素, 而不是被量化到 gridsize
+        """
+        self.perimeter = sum(_perimeter(p) for p in polys)
+        # 本类的约定是像素中心落在网格点上 (maskfft / maskfft_analytic 都按
+        # 索引 i <-> 坐标 x_range[0] + i*dx 取原点), 而 rasterize 的像素 i
+        # 覆盖 [O + i*dx, O + (i+1)*dx] -- 原点往回挪半格才对齐, 否则整幅
+        # 掩模相对光学部分平移 dx/2
+        self.data = rasterize(
+            polys,
+            (self.x_range[0] - 0.5 * self.x_gridsize,
+             self.y_range[0] - 0.5 * self.y_gridsize),
+            (self.x_gridsize, self.y_gridsize),
+            (self.y_gridnum, self.x_gridnum),
+            lut=self.raster_lut,
+        )
 
     def poly2mask(self):
         """Get Pixel-based Mask Image from Polygon Data
@@ -66,21 +105,8 @@ class Mask:
         """
         self.x_gridnum = int((self.x_range[1] - self.x_range[0]) / self.x_gridsize)
         self.y_gridnum = int((self.y_range[1] - self.y_range[0]) / self.y_gridsize)
-        img = Image.new("L", (self.x_gridnum, self.y_gridnum), 0)
-
-        self.perimeter = 0.0
-        for ii in self.polygons:
-            pp = np.array(ii) * self.CD  # polygon
-            polygonlen = len(pp)
-            self.perimeter += np.sum(np.abs(pp[0:-1] - pp[1:polygonlen]))
-            pp[:, 0] = (pp[:, 0] - self.x_range[0]) / self.x_gridsize
-            pp[:, 1] = (pp[:, 1] - self.y_range[0]) / self.y_gridsize
-            vetex_list = list(pp)
-            polygon = [tuple(y) for y in vetex_list]
-            ImageDraw.Draw(img).polygon(polygon, outline=1, fill=1)
-
-        self.data = np.array(img)
-        self.data = np.float64(self.data)
+        self._rasterize([np.asarray(ii, dtype=float) * self.CD
+                         for ii in self.polygons])
 
     def openGDS(
         self, gdsdir, layername, boundary=0.16, pixels_per_um=None,
@@ -157,23 +183,7 @@ class Mask:
 
         self.x_gridnum = int((self.xmax - self.xmin) / self.x_gridsize)
         self.y_gridnum = int((self.ymax - self.ymin) / self.y_gridsize)
-        img = Image.new("L", (self.x_gridnum, self.y_gridnum), 0)
-
-        self.perimeter = 0.0
-        for ii in self.polylist:
-            pp = np.array(ii)  # polygon
-            polygonlen = len(pp)
-            self.perimeter += np.sum(np.abs(pp[0:-1] - pp[1:polygonlen]))
-
-            pp[:, 0] = (pp[:, 0] - self.xmin) / self.x_gridsize
-            pp[:, 1] = (pp[:, 1] - self.ymin) / self.y_gridsize
-            vetex_list = list(pp)
-            polygon = [tuple(y) for y in vetex_list]
-            ImageDraw.Draw(img).polygon(polygon, outline=1, fill=1)
-
-            self.perimeter += np.sum(np.abs(pp[0:-1] - pp[1:polygonlen]))
-
-        self.data = np.array(img)
+        self._rasterize(self.polylist)
 
     # 多线程 pocketfft (scipy.fft), 免去 pyfftw 的规划开销
     def maskfft(self):
@@ -195,9 +205,11 @@ class Mask:
         exp(-i 2 pi f x) 表, 边贡献化为查表乘加; 这里几百条边直接
         向量化计算即可达到同等效果.
 
-        相对栅格化 + FFT 的优势:
-          - 边位置连续, 不受 x_gridsize 像素量化 (OPC 移边不失真)
-          - 无阶梯/混叠伪影, 相当于对理想掩模做精确带限采样
+        相对栅格化 + FFT 的优势 (litho.raster 的覆盖率栅格已经把边位置
+        量化的问题解决了, 剩下的差别在频域):
+          - 覆盖率栅格等价于先用盒式核 (像素方块) 低通再采样, 带内频谱
+            被 sinc(f*dx) 加权; 这里直接给出未加权的真实频谱
+          - 高频折叠回带内的混叠为零, 而位图 FFT 的混叠随 gridsize 变大
           - 代价 O(E * Nf), 只算带内 (2*fnum+1)^2 个频点, 与位图面积无关
 
         结果写入与 maskfft 相同布局的 self.fdata 密集网格 (带外为 0),

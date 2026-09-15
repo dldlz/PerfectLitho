@@ -27,7 +27,9 @@ setup(
     author_email="dldluzheng@gmail.com",
     description="include pixel-based mask synthesis, imaging model for optical lithography in Python",
     long_description=read("README.md"),
-    packages=find_packages(exclude=("tests",)),
+    packages=find_packages(exclude=("tests", "optflowapp.tests")),
+    include_package_data=True,
+    package_data={"optflowapp": ["templates/*.j2"]},
     install_requires=get_install_requires(),
     python_requires=">=3.11",
     classifiers=[

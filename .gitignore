@@ -142,3 +142,8 @@ cython_debug/
 *.DS_Store
 .DS_Store
 *Thumbs.db
+
+# optflowapp: generated model files (Optical / Optical_m3d / ddm_library.in / optflow_config.yaml)
+optflowapp_out/
+# optflowapp source archives
+optflowapp-*.tar.gz

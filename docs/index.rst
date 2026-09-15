@@ -9,6 +9,12 @@ litho
     image
     lens
     mask
+    raster
     source
     tcc
     zernike
+    resist
+    gauge
+    ga
+    blackbox
+    optflowapp
