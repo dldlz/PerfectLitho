@@ -1,7 +1,7 @@
 
 # TCC
 
-```eval_rst
+```{eval-rst}
 .. automodule:: litho.tcc
     :members:
 ```

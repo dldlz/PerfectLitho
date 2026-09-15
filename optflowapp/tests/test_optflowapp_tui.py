@@ -297,3 +297,46 @@ async def _tui_reload_flow(tmp_path):
         assert app2.rows[("opt", "film_stack")].text() == '0.09 1.7 0.03 "resist"'
         assert app2.rows[("ddm", "stackslope")].text() == "88"
         assert app2.query_one("#m3d", Switch).value is True
+
+
+def test_tui_preview_is_editable_and_saved_verbatim(tmp_path):
+    asyncio.run(_tui_manual_preview_flow(tmp_path))
+
+
+async def _tui_manual_preview_flow(tmp_path):
+    from textual.widgets import Button, TextArea
+
+    from optflowapp.tui import OptflowApp
+
+    app = OptflowApp(outdir=str(tmp_path))
+    async with app.run_test(size=(200, 60)) as pilot:
+        await pilot.pause(0.7)
+        ta = app.query_one("#preview_opt", TextArea)
+        assert app.query_one("#btn_regen", Button).disabled          # programmatic load != user edit
+        ta.focus()
+        ta.move_cursor((6, 0))
+        ta.insert("# hand edit\n")
+        await pilot.pause(0.3)
+        assert app._manual["opt"] and "(edited)" in str(app.query_one("#preview_tabs").get_tab("pv-opt").label)
+        assert not app.query_one("#btn_regen", Button).disabled
+
+        # the form no longer overwrites the edited text ...
+        app.rows[("opt", "na")].set_text("1.2")
+        await pilot.pause(0.9)
+        assert "# hand edit" in ta.text and "opticalsystem 0.193 1.35" in ta.text
+        # ... and Save writes it verbatim, remembering it in the config
+        await pilot.click("#btn_save")
+        await pilot.pause(0.3)
+        assert "# hand edit" in (tmp_path / "Optical").read_text()
+        cfg = yaml.safe_load((tmp_path / "optflow_config.yaml").read_text())
+        assert "# hand edit" in cfg["manual_optical"]
+
+        # Regenerate discards the edits and renders the current form
+        await pilot.click("#btn_regen")
+        await pilot.pause(0.9)
+        assert not app._manual["opt"] and "# hand edit" not in ta.text and "opticalsystem 0.193 1.2" in ta.text
+
+    app2 = OptflowApp(outdir=str(tmp_path), config=cfg)
+    async with app2.run_test(size=(200, 60)) as pilot:
+        await pilot.pause(0.7)
+        assert app2._manual["opt"] and "# hand edit" in app2.query_one("#preview_opt", TextArea).text

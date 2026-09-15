@@ -1,4 +1,8 @@
-from recommonmark.transform import AutoStructify
+import os
+import sys
+
+# make `litho` / `optflowapp` importable for autodoc when building from docs/
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
 project = "litho"
 version = "0.0.1"
@@ -24,19 +28,12 @@ extensions = [
     "sphinx.ext.todo",
     "sphinx.ext.viewcode",
     "matplotlib.sphinxext.plot_directive",
-    "sphinx_markdown_tables",
     "sphinx.ext.doctest",
-    "recommonmark",
+    "myst_parser",
 ]
 
 autodoc_member_order = "bysource"
 
 
-def setup(app):
-    """Set configuration."""
-    app.add_config_value(
-        "recommonmark_config",
-        {"auto_toc_tree_section": "Contents", "enable_eval_rst": True},
-        True,
-    )
-    app.add_transform(AutoStructify)
+myst_enable_extensions = ["colon_fence", "dollarmath"]
+myst_heading_anchors = 3

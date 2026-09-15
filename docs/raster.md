@@ -1,6 +1,6 @@
 # Raster
 
-```eval_rst
+```{eval-rst}
 .. automodule:: litho.raster
     :members:
 

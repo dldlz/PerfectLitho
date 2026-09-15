@@ -1,6 +1,6 @@
 # GA
 
-```eval_rst
+```{eval-rst}
 .. automodule:: litho.ga
     :members:
 

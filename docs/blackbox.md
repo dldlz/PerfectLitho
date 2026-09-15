@@ -1,6 +1,6 @@
 # Blackbox
 
-```eval_rst
+```{eval-rst}
 .. automodule:: litho.blackbox
     :members:
 

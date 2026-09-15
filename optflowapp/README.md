@@ -92,6 +92,10 @@ python -m optflowapp tui --outdir optflowapp_out
 - 悬浮提示 = `Usage` 行 + 手册摘要 + 当前默认值 + 页码。
 - `Filter` 框（`Ctrl+F`）按关键字过滤表单；`Required only`（`F2`）只显示必填项。
 - `Mask preset` 下拉切换 6% att-PSM / 二元 Cr 掩模叠层。
+- **预览可手动修改**：直接在右侧 Optical / DDM 预览里编辑文本，页签变为 “(edited)”，
+  之后表单改动不再覆盖它，保存时按所见文本原样写出（并记入 `optflow_config.yaml` 的
+  `manual_optical` / `manual_ddm`，下次 `--config` 载入时恢复）；`Regenerate`（`Ctrl+G`）
+  丢弃手工修改、重新由表单生成。
 - 保存输出 `Optical`（或 `Optical_m3d` + `ddm_library.in`）以及 `optflow_config.yaml`，
   后者可用 `--config` 重新载入。
 

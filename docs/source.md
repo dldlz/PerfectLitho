@@ -1,6 +1,6 @@
 # Source
 
-```eval_rst
+```{eval-rst}
 .. automodule:: litho.source
     :members:
 ```

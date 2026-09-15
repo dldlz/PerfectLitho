@@ -1,6 +1,6 @@
 # Gauge
 
-```eval_rst
+```{eval-rst}
 .. automodule:: litho.gauge
     :members:
 

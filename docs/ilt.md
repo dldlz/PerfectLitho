@@ -1,6 +1,6 @@
 # ILT
 
-```eval_rst
+```{eval-rst}
 .. automodule:: litho.ilt
     :members:
 

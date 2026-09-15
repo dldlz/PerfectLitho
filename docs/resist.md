@@ -1,6 +1,6 @@
 # Resist
 
-```eval_rst
+```{eval-rst}
 .. automodule:: litho.resist
     :members:
 

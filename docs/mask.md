@@ -1,7 +1,7 @@
 
 # Mask
 
-```eval_rst
+```{eval-rst}
 .. automodule:: litho.mask
     :members:
 

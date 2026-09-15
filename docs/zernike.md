@@ -2,7 +2,7 @@
 
 # Zernike
 
-```eval_rst
+```{eval-rst}
 .. automodule:: litho.zernike
     :members:
 ```

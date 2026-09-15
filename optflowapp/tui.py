@@ -14,7 +14,10 @@ Run with::
   description, the current default and the page reference,
 * the filter box narrows the form to matching keywords,
 * the right pane previews the rendered file(s) live and shows validation
-  messages from :mod:`optflowapp.model`.
+  messages from :mod:`optflowapp.model`; the previews are editable -- once
+  touched by hand they are saved verbatim (and remembered in
+  ``optflow_config.yaml``) until *Regenerate* (``Ctrl+G``) re-renders them
+  from the form.
 """
 
 from __future__ import annotations
@@ -271,6 +274,7 @@ class OptflowApp(App):
     BINDINGS = [
         Binding("ctrl+s", "save", "Save"),
         Binding("ctrl+p", "preview", "Preview"),
+        Binding("ctrl+g", "regenerate", "Regenerate"),
         Binding("f2", "toggle_required", "Required only"),
         Binding("ctrl+f", "focus_filter", "Filter"),
         Binding("ctrl+r", "reset", "Reset defaults"),
@@ -287,6 +291,10 @@ class OptflowApp(App):
         self.preset = self.config.get("mask_preset") or "attpsm_mosi_6pct"
         self.rows: dict[tuple[str, str], FieldRow] = {}
         self._timer = None
+        # previews edited by hand: {"opt": bool, "ddm": bool}.  While True the
+        # form no longer overwrites that preview and Save writes it verbatim.
+        self._manual = {"opt": False, "ddm": False}
+        self._loaded = {"opt": "", "ddm": ""}      # last text loaded programmatically
 
     # -- layout ------------------------------------------------------------
     def compose(self) -> ComposeResult:
@@ -304,6 +312,7 @@ class OptflowApp(App):
             yield Label("Required only")
             yield Switch(value=False, id="only_required")
             yield Button("Preview  ^P", id="btn_preview", variant="primary", compact=True)
+            yield Button("Regenerate  ^G", id="btn_regen", variant="warning", compact=True, disabled=True)
             yield Button("Save  ^S", id="btn_save", variant="success", compact=True)
             yield Button("Reset  ^R", id="btn_reset", compact=True)
         with Horizontal(id="body"):
@@ -320,11 +329,18 @@ class OptflowApp(App):
                 yield status
                 with TabbedContent(id="preview_tabs"):
                     with TabPane("Optical preview", id="pv-opt"):
-                        yield TextArea("", id="preview_opt", read_only=True, soft_wrap=False,
-                                       show_line_numbers=True, compact=True)
+                        ta = TextArea("", id="preview_opt", soft_wrap=False, show_line_numbers=True,
+                                      compact=True)
+                        ta.tooltip = ("Rendered from the form.  You can edit the text directly: the file is "
+                                      "then saved exactly as shown and the form stops overwriting it until "
+                                      "you press Regenerate (^G).")
+                        yield ta
                     with TabPane("DDM input preview", id="pv-ddm"):
-                        yield TextArea("", id="preview_ddm", read_only=True, soft_wrap=False,
-                                       show_line_numbers=True, compact=True)
+                        ta = TextArea("", id="preview_ddm", soft_wrap=False, show_line_numbers=True,
+                                      compact=True)
+                        ta.tooltip = ("Rendered from the form.  Editable: manual text is saved as-is until "
+                                      "Regenerate (^G).")
+                        yield ta
         yield Footer()
 
     def _form(self, domain: str, cfg_key: str):
@@ -349,6 +365,12 @@ class OptflowApp(App):
 
     def on_mount(self) -> None:
         self._refresh(render=True)
+        # hand-edited previews saved in a previous session
+        for key, sel in (("opt", "#preview_opt"), ("ddm", "#preview_ddm")):
+            text = self.config.get(f"manual_{'optical' if key == 'opt' else 'ddm'}")
+            if text:
+                self._set_preview(sel, text, force=True)
+                self._set_manual(key, True)
 
     # -- collect -----------------------------------------------------------
     def _collect(self, domain: str):
@@ -410,6 +432,7 @@ class OptflowApp(App):
             missing += [f"ddm:{p}" for p in dmissing]
             errors.update({f"ddm:{k}": v for k, v in derrors.items()})
         status = [f"[dim]{self._required_stats(m3d)}   ·   [$warning]▌[/] required  [$error]▌[/] missing / invalid[/]"]
+        status += self._manual_status()
         if missing:
             status.append(f"[bold $error]✗ Missing required ({len(missing)}):[/] " + ", ".join(missing))
         if errors:
@@ -419,10 +442,17 @@ class OptflowApp(App):
             return
         opt_text = ddm_text = ""
         try:
-            if missing or errors:
+            # problems in a hand-edited part do not block rendering the other part
+            blocking = [p for p in missing if not (self._manual["opt"] and not p.startswith("ddm:"))
+                        and not (self._manual["ddm"] and p.startswith("ddm:"))]
+            blocking += [k for k in errors if not (self._manual["opt"] and not k.startswith("ddm:"))
+                         and not (self._manual["ddm"] and k.startswith("ddm:"))]
+            if blocking:
                 raise ParamError("fill the required fields / fix invalid input first")
-            warns = model.validate_optical(model.prepare_optical(opt, m3d=m3d), m3d=m3d)
-            opt_text = model.render_optical(opt, m3d=m3d)
+            warns = []
+            if not self._manual["opt"]:
+                warns = model.validate_optical(model.prepare_optical(opt, m3d=m3d), m3d=m3d)
+                opt_text = model.render_optical(opt, m3d=m3d)
             ddm = dict(ddm)
             ddm.setdefault("illumination", M3D_NAME)
             try:
@@ -445,14 +475,59 @@ class OptflowApp(App):
         if ddm_text:
             self._set_preview("#preview_ddm", ddm_text)
 
-    def _set_preview(self, selector: str, text: str) -> None:
-        """Reload a preview only when it changed, keeping the scroll position."""
+    def _set_preview(self, selector: str, text: str, *, force: bool = False) -> None:
+        """Reload a preview only when it changed, keeping the scroll position.
+
+        A preview the user has edited by hand is left alone unless *force*.
+        """
+        key = "opt" if selector == "#preview_opt" else "ddm"
+        if self._manual[key] and not force:
+            return
         ta = self.query_one(selector, TextArea)
         if ta.text == text:
             return
         x, y = ta.scroll_offset
+        self._loaded[key] = text
         ta.load_text(text)
         ta.scroll_to(x, y, animate=False)
+
+    def _set_manual(self, key: str, on: bool) -> None:
+        if self._manual[key] == on:
+            return
+        self._manual[key] = on
+        tabs = self.query_one("#preview_tabs", TabbedContent)
+        base = "Optical preview" if key == "opt" else "DDM input preview"
+        tabs.get_tab(f"pv-{key}").label = f"{base} (edited)" if on else base
+        self.query_one("#btn_regen", Button).disabled = not any(self._manual.values())
+
+    @on(TextArea.Changed, "#preview_opt, #preview_ddm")
+    def _preview_edited(self, event: TextArea.Changed) -> None:
+        key = "opt" if event.control.id == "preview_opt" else "ddm"
+        # TextArea.Changed is delivered asynchronously, so a flag around load_text()
+        # would not work: compare with the text we loaded ourselves instead.
+        if event.control.text == self._loaded[key]:
+            return                          # programmatic load, not a user edit
+        if not self._manual[key]:
+            self._set_manual(key, True)
+            self._refresh(render=False)     # status line: "edited by hand"
+
+    def _manual_status(self) -> list[str]:
+        out = []
+        for key, name in (("opt", "optical file"), ("ddm", "DDM input")):
+            if self._manual[key]:
+                out.append(f"[bold $warning]✎ {name} preview edited by hand[/] -- saved verbatim, form "
+                           "changes no longer overwrite it; Regenerate (^G) discards the edits")
+        return out
+
+    @on(Button.Pressed, "#btn_regen")
+    def action_regenerate(self) -> None:
+        """Discard manual preview edits and render from the form again."""
+        if not any(self._manual.values()):
+            return
+        for key in ("opt", "ddm"):
+            self._set_manual(key, False)
+        self._refresh(render=True)
+        self.notify("Previews regenerated from the form")
 
     def _schedule(self) -> None:
         if self._timer is not None:
@@ -516,6 +591,8 @@ class OptflowApp(App):
     def action_reset(self) -> None:
         for (dom, path), row in self.rows.items():
             row.set_text(to_text(row.field_, get_path(_defaults(dom, self.preset), path)))
+        for key in ("opt", "ddm"):
+            self._set_manual(key, False)
         self._refresh(render=True)
         self.notify("Defaults restored (22 nm planar reference)")
 
@@ -546,7 +623,11 @@ class OptflowApp(App):
         m3d = self.query_one("#m3d", Switch).value
         opt, missing, errors = self._optical_overrides(m3d)
         ddm, _, dmissing, derrors = self._collect("ddm")
-        if m3d:
+        # a hand-edited preview is written verbatim, so its form problems do not block saving
+        if self._manual["opt"]:
+            missing = [p for p in missing if p.startswith("ddm:")]
+            errors = {k: v for k, v in errors.items() if k.startswith("ddm:")}
+        if m3d and not self._manual["ddm"]:
             missing += dmissing
             errors.update(derrors)
         if missing or errors:
@@ -557,22 +638,30 @@ class OptflowApp(App):
         try:
             os.makedirs(outdir, exist_ok=True)
             written = []
+            opt_text = (self.query_one("#preview_opt", TextArea).text if self._manual["opt"]
+                        else model.render_optical(opt, m3d=m3d))
+            p = os.path.join(outdir, M3D_NAME if m3d else OPT_NAME)
+            with open(p, "w") as fh:
+                fh.write(opt_text if opt_text.endswith("\n") else opt_text + "\n")
+            written.append(p)
+            ddm = dict(ddm)
+            ddm.setdefault("illumination", M3D_NAME)
             if m3d:
-                ddm = dict(ddm)
-                ddm.setdefault("illumination", M3D_NAME)
-                paths = model.write_m3d_set(outdir, opt, ddm, optical_name=M3D_NAME, ddm_name=DDM_NAME,
-                                            preset=self.preset)
-                written += list(paths.values())
-            else:
-                p = os.path.join(outdir, OPT_NAME)
+                ddm_text = (self.query_one("#preview_ddm", TextArea).text if self._manual["ddm"]
+                            else model.render_ddm(ddm, preset=self.preset))
+                p = os.path.join(outdir, DDM_NAME)
                 with open(p, "w") as fh:
-                    fh.write(model.render_optical(opt))
+                    fh.write(ddm_text if ddm_text.endswith("\n") else ddm_text + "\n")
                 written.append(p)
             cfg = os.path.join(outdir, CFG_NAME)
+            data = {"m3d": m3d, "mask_preset": self.preset, "optical": opt, "ddm": ddm}
+            if self._manual["opt"]:
+                data["manual_optical"] = opt_text
+            if self._manual["ddm"]:
+                data["manual_ddm"] = self.query_one("#preview_ddm", TextArea).text
             with open(cfg, "w") as fh:
                 import yaml
-                yaml.safe_dump(_plain({"m3d": m3d, "mask_preset": self.preset, "optical": opt, "ddm": ddm}), fh,
-                               sort_keys=False, allow_unicode=True)
+                yaml.safe_dump(_plain(data), fh, sort_keys=False, allow_unicode=True)
             written.append(cfg)
         except ParamError as exc:
             self.query_one("#status", Static).update("[bold $error]✗ Validation failed:[/]\n" + str(exc))

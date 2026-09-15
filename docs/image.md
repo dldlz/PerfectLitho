@@ -1,6 +1,6 @@
 # Image
 
-```eval_rst
+```{eval-rst}
 .. automodule:: litho.image
     :members:
 

@@ -1,5 +1,5 @@
 
-```eval_rst
+```{eval-rst}
 .. automodule:: litho
     :members:
 
