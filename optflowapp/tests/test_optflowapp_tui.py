@@ -340,3 +340,30 @@ async def _tui_manual_preview_flow(tmp_path):
     async with app2.run_test(size=(200, 60)) as pilot:
         await pilot.pause(0.7)
         assert app2._manual["opt"] and "# hand edit" in app2.query_one("#preview_opt", TextArea).text
+
+
+def test_tui_hidden_tabs_mount_lazily_but_answer_immediately():
+    asyncio.run(_tui_lazy_flow())
+
+
+async def _tui_lazy_flow():
+    from optflowapp.tui import OptflowApp
+
+    app = OptflowApp(outdir="/tmp/optflowapp_lazy_test")
+    seen_unbuilt = False
+    async with app.run_test(size=(200, 60)) as pilot:
+        # before the first idle the hidden panes may still be pending ...
+        row = app.rows[("ddm", "stackslope")]
+        if not row.built:
+            seen_unbuilt = True
+            assert row.text() == "86"                 # default answered from `initial`
+            row.set_text("88")                        # edit is kept for the mount
+        else:
+            row.set_text("88")
+        await pilot.pause(0.6)
+        assert all(r.built for r in app.rows.values())
+        # rows of the lazily mounted pane are marked once they exist
+        assert row.text() == "88" and row.has_class("optional")
+        assert app.rows[("ddm", "films")].has_class("required")
+        assert "stackslope 88" in app.query_one("#preview_ddm").text
+    _ = seen_unbuilt        # informative only: depends on scheduler timing

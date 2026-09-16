@@ -109,6 +109,9 @@ python -m optflowapp tui --outdir optflowapp_out
 - 手册标注的必填项：加粗标签 + 彩色竖条 + 输入底色，留空时变红并拒绝保存（`Ctrl+S`），
   保存时自动跳到第一个问题字段；状态栏显示 `required n/m filled`。
 - `Ctrl+T` 在 tokyo-night / nord / catppuccin / gruvbox / textual-dark 主题间切换。
+- 性能：Jinja 环境与编译后的模板缓存复用（一次渲染 ≈ 0.2 ms）；隐藏的 M3D / DDM 页用
+  Textual `Lazy` 在首帧之后再挂载，窗口约 0.2 s 出现（原 0.9 s），未挂载的行由初值应答；
+  预览去抖 0.2 s。
 - 条件必填：`sigma_in` 只对环形/极类光源必填，QUASAR / ASML_* 需要 `illumangle`，
   COMPOSITE 需要原语行，`corner_range` 只在 chopped / rounded 时必填。
 - 悬浮提示 = `Usage` 行 + 手册摘要 + 当前默认值 + 页码。

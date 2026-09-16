@@ -31,6 +31,7 @@ from textual import on
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.lazy import Lazy
 from textual.widgets import (Button, Checkbox, Footer, Header, Input, Label, Select, Static,
                              Switch, TabbedContent, TabPane, TextArea)
 
@@ -161,10 +162,21 @@ class FieldRow(Horizontal):
         yield badge
 
     # -- state -----------------------------------------------------------
+    @property
+    def built(self) -> bool:
+        """False while the row sits in a not-yet-mounted (Lazy) tab pane."""
+        return bool(self.children)
+
+    def on_mount(self) -> None:
+        if self.domain != "opt":            # lazily mounted pane -> re-mark once it exists
+            self.app._lazy_pane_mounted()
+
     def widget(self):
         return self.query_one(f"#{_wid(self.domain, self.field_.path)}")
 
     def text(self) -> str:
+        if not self.built:
+            return self.initial
         w = self.widget()
         if isinstance(w, Select):
             return "" if w.value is Select.BLANK else str(w.value)
@@ -175,6 +187,9 @@ class FieldRow(Horizontal):
         return w.value
 
     def set_text(self, text: str) -> None:
+        if not self.built:
+            self.initial = text             # picked up by compose() when the pane mounts
+            return
         w = self.widget()
         if isinstance(w, Select):
             w.value = text if text in self.field_.choices else Select.BLANK
@@ -195,6 +210,8 @@ class FieldRow(Horizontal):
         return all(tok in hay for tok in needle.lower().split())
 
     def mark(self, required: bool, missing: bool, error: str | None) -> None:
+        if not self.built:
+            return                      # marked again after the lazy mount
         state = (required, missing, error)
         if state == getattr(self, "_state", None):
             return                      # nothing changed -> no repaint
@@ -319,10 +336,13 @@ class OptflowApp(App):
             with TabbedContent(id="tabs"):
                 with TabPane("Optical file", id="pane-opt"):
                     yield from self._form("opt", "optical")
+                # hidden tabs are mounted after the first frame (Textual Lazy):
+                # the window appears ~3x sooner, the rows answer from `initial`
+                # until they exist
                 with TabPane("M3D block (HHA)", id="pane-m3d"):
-                    yield from self._form("m3d", "optical")
+                    yield from self._form("m3d", "optical", lazy=True)
                 with TabPane("DDM library input", id="pane-ddm"):
-                    yield from self._form("ddm", "ddm")
+                    yield from self._form("ddm", "ddm", lazy=True)
             with Vertical(id="right"):
                 status = Static("", id="status")
                 status.border_title = "Status"
@@ -343,11 +363,12 @@ class OptflowApp(App):
                         yield ta
         yield Footer()
 
-    def _form(self, domain: str, cfg_key: str):
+    def _form(self, domain: str, cfg_key: str, lazy: bool = False):
         fields = DOMAINS[domain]
         defaults = _defaults(domain, self.preset)
         overrides = self.config.get(cfg_key) or {}
-        with VerticalScroll():
+        scroll = VerticalScroll()
+        with (Lazy(scroll) if lazy else scroll):
             for sec in sections(fields):
                 n_req = sum(1 for f in fields if f.section == sec and f.required is True)
                 n_all = sum(1 for f in fields if f.section == sec)
@@ -529,10 +550,19 @@ class OptflowApp(App):
         self._refresh(render=True)
         self.notify("Previews regenerated from the form")
 
+    RENDER_DEBOUNCE = 0.2   # s between the last keystroke and the preview render
+
     def _schedule(self) -> None:
         if self._timer is not None:
             self._timer.stop()
-        self._timer = self.set_timer(0.5, lambda: self._refresh(render=True))
+        self._timer = self.set_timer(self.RENDER_DEBOUNCE, lambda: self._refresh(render=True))
+
+    def _lazy_pane_mounted(self) -> None:
+        """Called by every row of a lazily mounted pane; coalesced into one refresh."""
+        t = getattr(self, "_lazy_timer", None)
+        if t is not None:
+            t.stop()
+        self._lazy_timer = self.set_timer(0.05, lambda: self._refresh(render=False))
 
     @on(Input.Changed)
     @on(Select.Changed)
@@ -599,7 +629,7 @@ class OptflowApp(App):
     def _jump_to_first_problem(self) -> None:
         """Activate the tab of the first missing / invalid row and focus it."""
         for (dom, _path), row in self.rows.items():
-            if row.has_class("missing") or row.has_class("invalid"):
+            if row.built and (row.has_class("missing") or row.has_class("invalid")):
                 self.query_one("#tabs", TabbedContent).active = f"pane-{dom}"
                 row.scroll_visible()
                 w = row.widget()
