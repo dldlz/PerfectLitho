@@ -51,6 +51,28 @@
 | 掩模 (预设 `binary_cr_cro`) | Cr 55 nm (1.477, 1.762) + CrO 18 nm (1.965, 1.201) | 同上 |
 | DDM | gridsize 0.002, stackslope 86, crosstalk all + range auto | 手册推荐 |
 
+## PSM 类型与 `phasedepth` / 薄掩模层声明
+
+| 掩模类型 | 相移来源 | DDM 输入 | OPC / 仿真侧的掩模层声明（手册 p.495–497） |
+| --- | --- | --- | --- |
+| 二元 Cr/CrO | 无 | `film` ×2，`phasedepth` 留空 | `background dark` / `clear` |
+| att-PSM MoSi 6%（默认预设） | 吸收膜本身：68 nm MoSi 给出 ≈180.4° 相移、≈6% 透过 | `film 0.068 2.422 0.586`，`phasedepth` 留空；有掩模厂量测时只填石英过刻蚀补偿量（几度） | `background attenuated 0.06` + `layer VIA opc clear`，或 `background clear` + `layer poly opc atten 0.06`（透过率取 −√0.06，负号即 180°） |
+| alt-PSM | 石英刻蚀井 \(d = \lambda / 2(n-1) \approx 172\) nm | `film`（Cr）+ `substrate n phasedepth 180 [underetch] [slope] [rounding]` | `layer ... phase180` |
+| 无铬 CPL / 相位边 | 石英刻蚀井 | 无 `film`，`substrate n phasedepth 180 ...` | `layer ... phase180` |
+
+要点：
+
+- DDM 库对整叠膜解 Maxwell 方程，att-PSM 的相移与衰减由 t / n / k 自动得出；再给
+  `phasedepth 180` 会把相位算两遍（变成 360°，等于二元掩模）。同理手册警告
+  "Do not use an attenuated background with a phase180 layer"。
+- 193 nm 石英每 1 nm 深度 ≈ 1.05°。真实 EAPSM 的 MoSi 刻蚀对石英没有停止层，开口处常有几
+  nm 过刻蚀；掩模厂用膜厚 + 少量石英刻蚀凑到总相位 180°。若拿到量测值（例如膜 174° +
+  石英 6°），写 `phasedepth 6`。
+- MoSi 的 n、k、厚度随供应商配方变化（不少 blank 是 MoSiON/MoSi 双层），有数据时用两行
+  `film` 与实测 n、k 替换预设值；`stackslope 86` 不要省。
+- DDM 库只管边缘的 3D 修正，掩模是不是 att-PSM 还必须在 OPC / 仿真的层定义里声明
+  （上表最后一列），这不在 Optical 或 DDM 文件中。
+
 ## Python API
 
 ```python

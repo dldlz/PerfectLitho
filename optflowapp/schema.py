@@ -855,7 +855,12 @@ DDM_FIELDS: tuple[Field, ...] = (
                "(the manual example uses 1.563)."),
     Field("substrate.phasedepth", "substrate phasedepth [deg]", "float", section=S_DMASK, page=1263,
           usage="substrate n [phasedepth phase_in_deg] ...",
-          help="Etch depth of a PSM substrate expressed as phase (deg); 180 for a 180-degree well. Default 0."),
+          help="Phase (deg) of the etch into the quartz below the film edge; masksim converts it to a depth "
+               "with lambda and substrate n (193 nm quartz: ~1.05 deg per nm, 180 deg = ~172 nm). Use 180 "
+               "only for masks whose shifter IS the quartz well: alternating PSM, chromeless / phase-edge. "
+               "For an attenuated PSM (MoSi 6 %) the 180 deg comes from the absorber film itself -- leave "
+               "this empty, or enter just the measured quartz over-etch compensation (a few degrees), never "
+               "180, otherwise the phase is counted twice. Binary masks: empty. Default 0."),
     Field("substrate.underetch", "substrate underetch [um]", "float", section=S_DMASK, page=1263,
           usage="substrate n ... [underetch val_in_um] ...",
           help="Lateral under-etch of the substrate relative to the film edge (um). Default 0."),

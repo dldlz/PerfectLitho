@@ -74,7 +74,7 @@ class PolarizationPicker(Vertical):
                 cb.tooltip = self._tip
                 yield cb
                 yield Label("weight", classes="polkey")
-                yield Input("", id=f"{self.id}__{kind}__w", placeholder="0-1", compact=True, classes="polw",
+                yield Input("", id=f"{self.id}__{kind}__w", placeholder="0-1.0", compact=True, classes="polw",
                             disabled=True)
                 if kind in POLARIZATION_TAKES_DIRECTION:
                     yield Label("direction [deg]", classes="polkey")
@@ -695,7 +695,9 @@ _SECTION_HELP = {
                   "illumination is pointed at Optical_m3d on save.",
     "Mask stack (4X dimensions)": "substrate n and at least one film are required; films run from the substrate "
                                   "upwards. stackslope 86 is the manual's best practice. Use the Mask preset "
-                                  "selector for 6 % att-PSM (MoSi) or binary Cr/CrO.",
+                                  "selector for 6 % att-PSM (MoSi) or binary Cr/CrO. att-PSM: the 180 deg "
+                                  "phase is in the MoSi film -- keep substrate phasedepth empty (or the "
+                                  "measured quartz over-etch only); phasedepth 180 is for alt-PSM / chromeless.",
     "Output libraries": "At least one of bright_outputfile / dark_outputfile.",
     "Cross-talk signals": "Opposing-edge cross-talk library (DUV default all + range auto). auto forbids stepsize.",
     "Corner signals": "chopped / rounded need corner_range.",
