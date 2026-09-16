@@ -4,6 +4,5 @@ scipy
 matplotlib
 scikit-image
 klayout
-jinja2
-pyyaml
-textual
+# optflowapp (Calibre optical/DDM configurator) lives in its own repo, vendored as a submodule
+-e ./external/optflowapp

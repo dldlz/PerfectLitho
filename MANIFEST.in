@@ -1,5 +1,3 @@
 include requirements.txt
 include README.md
 include LICENSE
-recursive-include optflowapp/templates *.j2
-include optflowapp/README.md
