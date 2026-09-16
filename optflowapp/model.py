@@ -38,6 +38,7 @@ Command line: ``python -m optflowapp --help``.
 from __future__ import annotations
 
 import copy
+import functools
 import os
 from collections.abc import Mapping
 from typing import Any
@@ -346,7 +347,10 @@ def _merge_checked(defaults: dict, overrides: Mapping | None) -> dict:
     return deep_update(defaults, overrides)
 
 
+@functools.lru_cache(maxsize=1)
 def _env() -> Environment:
+    """Shared Jinja environment; caching it keeps the compiled templates
+    (recompiling on every render cost ~25 ms per file)."""
     return Environment(
         loader=FileSystemLoader(TEMPLATE_DIR),
         trim_blocks=True,
