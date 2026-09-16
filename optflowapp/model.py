@@ -165,7 +165,7 @@ def optical_defaults() -> dict:
     return {
         "name": "duv_193i_22nm_annular",
         "comment": "22 nm planar node reference: 193i NA1.35, annular 0.9/0.7, XY polarized",
-        "version": 13,             # optical file format version (>= 9 recommended)
+        "version": 12,             # optical file format version (>= 9 recommended)
         "engine": "rapidTCC",      # engine { rapidTCC | TCCcalc }
         "skip_model_header": None,  # skipModelHeader { 0 | 1 }
         "model1d": 0,               # model1D { 0 | 1 }
@@ -228,8 +228,8 @@ def optical_defaults() -> dict:
         # SOCS kernels
         "kernels": {
             "approxorder": 24,
-            "hoodpix": 1.28,       # optical diameter (um); hoodpix/kerngrid must be even
-            "kerngrid": 0.01,
+            "hoodpix": 2.56,       # optical diameter (um); hoodpix/kerngrid must be even
+            "kerngrid": 0.004,
             "force_kernel_symmetry": None,
             "select_kernels": None,
             "kernel": [],
